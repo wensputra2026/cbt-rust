@@ -1,0 +1,58 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Monitoring Anti-Cheat Live</h1>
+    <p class="page-desc">Jejak pelanggaran pindah tab / keluar fullscreen real-time. Peserta ujian live saat ini: <strong>{{ data.live_count }}</strong>.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/cbtstatus/monitoring?jadwal={{ data.jadwal_id }}" class="btn btn-secondary">Muat Ulang</a>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" action="/cbtstatus/monitoring" class="filter-bar">
+    <div class="filter-item grow">
+      <label class="form-label">Filter Jadwal Ujian</label>
+      <select name="jadwal" class="select">
+        <option value="0">Semua Jadwal Ujian</option>
+        {% for j in data.jadwal_list %}<option value="{{ j[0] }}" {% if j[0] == data.jadwal_id %}selected{% endif %}>{{ j[1] }} — {{ j[2] }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Filter</button>
+  </form>
+  <div class="table-wrap"><table class="table">
+    <thead>
+      <tr>
+        <th data-priority="secondary">Waktu</th>
+        <th data-priority="primary">Siswa</th>
+        <th data-priority="summary">Kelas</th>
+        <th data-priority="secondary">Jadwal Ujian</th>
+        <th data-priority="status">Jenis Pelanggaran</th>
+        <th data-priority="secondary">Keterangan</th>
+        <th class="text-right" data-priority="actions">Tindakan</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for d in data.daftar %}
+      <tr>
+        <td class="tabular">{{ d[7] }}</td>
+        <td><strong>{{ d[2] }}</strong></td>
+        <td><span class="badge badge-info">{{ d[3] }}</span></td>
+        <td>{{ d[4] }}</td>
+        <td><span class="badge badge-err">{{ d[5] }}</span></td>
+        <td>{{ d[6] }}</td>
+        <td class="text-right">
+          <form method="post" action="/cbtstatus/monitoring/{{ d[1] }}/reset" style="display:inline" data-konfirmasi="Reset pelanggaran dan buka blokir {{ d[2] }}?">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-secondary btn-sm">{% if d[8] == 'diblokir' %}Buka Blokir{% else %}Reset Log{% endif %}</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="text-muted">Belum ada catatan pelanggaran anti-cheat.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

@@ -1,0 +1,83 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Hasil Ujian &amp; Penilaian</h1>
+    <p class="page-desc">Daftar nilai objektif, koreksi nilai esai, lembar jawaban siswa, dan ekspor Excel (.xlsx).</p>
+  </div>
+  <div class="page-actions">
+    <a href="/cbtnilai/ekspor?jadwal={{ data.jadwal_id }}&kelas={{ data.kelas_id }}" hx-boost="false" class="btn btn-primary">Ekspor Excel (.xlsx)</a>
+  </div>
+</div>
+
+<div class="kpi-grid" style="margin-bottom:16px">
+  <div class="kpi-card"><div class="kpi-label">Peserta Selesai</div><div class="kpi-value">{{ data.jml_selesai }}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Rata-rata Nilai</div><div class="kpi-value" style="color:var(--primary)">{{ data.avg_nilai | round(2) }}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Nilai Tertinggi</div><div class="kpi-value">{{ data.max_nilai | round(2) }}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Nilai Terendah</div><div class="kpi-value">{{ data.min_nilai | round(2) }}</div></div>
+</div>
+
+<div class="card">
+  <form method="get" action="/cbtnilai" class="filter-bar">
+    <div class="filter-item grow">
+      <label class="form-label">Jadwal Ujian</label>
+      <select name="jadwal" class="select">{% for j in data.jadwal_list %}<option value="{{ j[0] }}" {% if j[0] == data.jadwal_id %}selected{% endif %}>{{ j[1] }} — {{ j[2] }}</option>{% endfor %}</select>
+    </div>
+    <div class="filter-item">
+      <label class="form-label">Kelas</label>
+      <select name="kelas" class="select">
+        <option value="0">Semua Kelas</option>
+        {% for k in data.kelas_list %}<option value="{{ k[0] }}" {% if k[0] == data.kelas_id %}selected{% endif %}>{{ k[1] }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Tampilkan</button>
+  </form>
+
+  <div class="table-wrap"><table class="table">
+    <thead>
+      <tr>
+        <th>No.</th>
+        <th data-priority="primary">Nama Siswa</th>
+        <th data-priority="secondary">NIS</th>
+        <th data-priority="summary">Kelas</th>
+        <th class="text-right" data-priority="secondary">Objektif</th>
+        <th class="text-right" data-priority="secondary">Esai</th>
+        <th class="text-right" data-priority="summary">Nilai Akhir</th>
+        <th data-priority="status">Status</th>
+        <th class="text-right" data-priority="actions">Koreksi</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for h in data.hasil %}
+      <tr>
+        <td class="text-muted">{{ loop.index }}</td>
+        <td><strong>{{ h[1] }}</strong></td>
+        <td class="mono">{{ h[2] }}</td>
+        <td><span class="badge badge-info">{{ h[3] }}</span></td>
+        <td class="text-right tabular">{{ h[4] | round(2) }}</td>
+        <td class="text-right tabular">
+          <form method="post" action="/cbtnilai/{{ h[0] }}/esai" style="display:inline-flex;align-items:center;gap:4px">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="jadwal" value="{{ data.jadwal_id }}">
+            <input type="number" step="0.5" min="0" max="100" name="nilai_esai" value="{{ h[5] | round(2) }}" class="input tabular" style="width:76px;height:32px;padding:4px 8px;text-align:right">
+            <button type="submit" class="btn btn-secondary btn-sm" title="Simpan Nilai Esai">Simpan</button>
+          </form>
+        </td>
+        <td class="text-right tabular"><strong>{{ h[6] | round(2) }}</strong></td>
+        <td>
+          {% if h[7] == "selesai" %}<span class="badge badge-ok">Selesai</span>
+          {% elif h[7] == "sedang_mengerjakan" %}<span class="badge badge-warn">Mengerjakan</span>
+          {% elif h[7] == "diblokir" %}<span class="badge badge-err">Diblokir</span>
+          {% else %}<span class="badge badge-muted">Belum Mulai</span>{% endif %}
+        </td>
+        <td class="text-right">
+          <a href="/cbtnilai/{{ h[0] }}/detail" class="btn btn-secondary btn-sm">Detail Jawaban</a>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9" class="text-muted">Belum ada hasil ujian pada filter ini.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

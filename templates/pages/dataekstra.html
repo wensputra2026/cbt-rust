@@ -1,0 +1,112 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Ekstrakurikuler</h1>
+    <p class="page-desc">Kelola kegiatan ekstrakurikuler, pembina, jadwal, dan keanggotaan siswa per kelas.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/dataekstra" class="btn btn-secondary">Reload</a>
+  </div>
+</div>
+
+{% if user.peran == "administrator" %}
+<div class="card">
+  <div class="card-head"><h2 class="card-title">+ Tambah Ekstrakurikuler Baru</h2></div>
+  <div class="card-body">
+    <form method="post" action="/dataekstra/tambah" class="form-grid-4">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div><label class="form-label">Kode*</label><input name="kode_ekstra" class="input mono" required placeholder="PRAMUKA"></div>
+      <div><label class="form-label">Nama Ekskul*</label><input name="nama_ekstra" class="input" required placeholder="Pramuka"></div>
+      <div>
+        <label class="form-label">Pembina</label>
+        <select name="pembina_guru_id" class="select"><option value="0">-- Pilih Guru --</option>{% for g in data.daftar_guru %}<option value="{{ g[0] }}">{{ g[1] }}</option>{% endfor %}</select>
+      </div>
+      <div><label class="form-label">Jadwal</label><input name="jadwal" class="input" placeholder="Sabtu, 14:00"></div>
+      <button type="submit" class="btn btn-primary">Simpan</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th style="width:52px">No.</th>
+          <th>Kode</th>
+          <th>Nama Ekstrakurikuler</th>
+          <th>Pembina</th>
+          <th>Jadwal</th>
+          <th class="text-right">Anggota</th>
+          <th class="text-right">Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for e in data.daftar %}
+        <tr>
+          <td class="text-muted tabular">{{ loop.index }}</td>
+          <td class="mono"><strong>{{ e[1] }}</strong></td>
+          <td><a href="/dataekstra/{{ e[0] }}/detail"><strong>{{ e[2] }}</strong></a></td>
+          <td>{{ e[3] }}</td>
+          <td>{{ e[4] | default('—') }}</td>
+          <td class="text-right tabular"><a href="/dataekstra/{{ e[0] }}/detail"><strong>{{ e[5] }}</strong> siswa</a></td>
+          <td class="text-right" style="white-space:nowrap">
+            <a href="/dataekstra/{{ e[0] }}/detail" class="btn btn-secondary btn-sm">Anggota</a>
+            {% if user.peran == "administrator" %}
+            <button type="button" class="btn btn-secondary btn-sm"
+              data-id="{{ e[0] }}" data-kode="{{ e[1] }}" data-nama="{{ e[2] }}" data-pembina="{{ e[6] }}" data-jadwal="{{ e[4] }}"
+              onclick="bukaEditEkstra(this)">Edit</button>
+            <form method="post" action="/dataekstra/{{ e[0] }}/hapus" style="display:inline" data-konfirmasi="Hapus ekstrakurikuler {{ e[2] }}?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-danger-outline btn-sm">Hapus</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-muted">Belum ada data ekstrakurikuler.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if user.peran == "administrator" %}
+<div id="modal-edit-ekstra" class="modal-backdrop" hidden role="dialog" aria-modal="true">
+  <div class="modal-box" style="max-width:480px">
+    <h3 class="modal-title">Edit Ekstrakurikuler</h3>
+    <form id="form-edit-ekstra" method="post" action="/dataekstra/0/edit">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div style="margin-top:12px">
+        <div class="form-row"><label class="form-label">Kode*</label><input id="ek-kode" name="kode_ekstra" class="input mono" required></div>
+        <div class="form-row"><label class="form-label">Nama Ekskul*</label><input id="ek-nama" name="nama_ekstra" class="input" required></div>
+        <div class="form-row">
+          <label class="form-label">Pembina</label>
+          <select id="ek-pembina" name="pembina_guru_id" class="select" data-no-search="1">
+            <option value="0">-- Pilih Guru --</option>
+            {% for g in data.daftar_guru %}<option value="{{ g[0] }}">{{ g[1] }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="form-row"><label class="form-label">Jadwal</label><input id="ek-jadwal" name="jadwal" class="input"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-edit-ekstra').hidden=true">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function bukaEditEkstra(btn) {
+  document.getElementById("form-edit-ekstra").action = "/dataekstra/" + btn.dataset.id + "/edit";
+  document.getElementById("ek-kode").value = btn.dataset.kode;
+  document.getElementById("ek-nama").value = btn.dataset.nama;
+  document.getElementById("ek-pembina").value = btn.dataset.pembina;
+  document.getElementById("ek-jadwal").value = btn.dataset.jadwal;
+  document.getElementById("modal-edit-ekstra").hidden = false;
+}
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,33 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Database &amp; Pemeliharaan Sistem</h1>
+    <p class="page-desc">Cadangkan konfigurasi SQL, pantau kapasitas tabel MySQL, dan bersihkan cache memori RAM (Moka).</p>
+  </div>
+  <div class="page-actions">
+    <a href="/dbmanager/backup-sql" hx-boost="false" class="btn btn-primary">Unduh Backup SQL</a>
+    <form method="post" action="/dbmanager/bersihkan-cache" data-konfirmasi="Bersihkan seluruh cache RAM Moka & sesi kedaluwarsa?">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-secondary">Bersihkan Cache &amp; Sesi Usang</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2 class="card-title">Ringkasan Tabel Basis Data</h2></div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Nama Tabel</th><th class="text-right">Perkiraan Baris</th></tr></thead>
+      <tbody>
+        {% for t in data.tabel %}
+        <tr>
+          <td class="mono"><strong>{{ t[0] }}</strong></td>
+          <td class="text-right tabular">{{ t[1] }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

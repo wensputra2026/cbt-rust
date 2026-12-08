@@ -1,0 +1,150 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Detail Kelas — {{ data.kelas[2] }}</h1>
+    <p class="page-desc">Identitas rombongan belajar, daftar siswa aktif, dan struktur organisasi kelas (18 jabatan).</p>
+  </div>
+  <div class="page-actions">
+    <a href="/datakelas" class="btn btn-secondary">&larr; Kembali</a>
+    <a href="/datakelas/{{ data.kelas[0] }}/detail" class="btn btn-secondary">Reload</a>
+    {% if user.peran == "administrator" %}
+    <a href="/datakelas/{{ data.kelas[0] }}/edit" class="btn btn-secondary">Edit Kelas</a>
+    {% endif %}
+    <a href="/datasiswa/ekspor?kelas={{ data.kelas[0] }}" hx-boost="false" class="btn btn-primary">Ekspor Excel Kelas</a>
+  </div>
+</div>
+
+<!-- Identitas Kelas (100% Sesuai datakelas/detail cbt) -->
+<div class="card">
+  <div class="card-head">
+    <h2 class="card-title">Informasi Rombongan Belajar</h2>
+    <span class="badge {% if data.kelas[9] == 1 %}badge-ok{% else %}badge-muted{% endif %}">{% if data.kelas[9] == 1 %}Aktif{% else %}Nonaktif{% endif %}</span>
+  </div>
+  <div class="table-wrap">
+    <table class="table">
+      <tbody>
+        <tr><td style="width:220px;color:var(--text-dim);font-weight:600">Nama Kelas</td><td><strong>{{ data.kelas[2] }}</strong></td></tr>
+        <tr><td style="color:var(--text-dim);font-weight:600">Kode Kelas</td><td class="mono">{{ data.kelas[1] }}</td></tr>
+        <tr><td style="color:var(--text-dim);font-weight:600">Jurusan</td><td>{{ data.kelas[4] }}</td></tr>
+        <tr><td style="color:var(--text-dim);font-weight:600">Level / Tingkat Kelas</td><td><strong>Tingkat {{ data.kelas[3] }}</strong></td></tr>
+        <tr><td style="color:var(--text-dim);font-weight:600">Tahun Pelajaran &amp; Semester</td><td>{{ data.kelas[7] }} ({{ data.kelas[8] | label_semester }})</td></tr>
+        <tr><td style="color:var(--text-dim);font-weight:600">Wali Kelas</td><td><strong>{{ data.kelas[6] }}</strong></td></tr>
+        <tr><td style="color:var(--text-dim);font-weight:600">Jumlah Siswa</td><td class="tabular"><strong>{{ data.siswa | length }}</strong> <span class="text-muted">/ kapasitas {{ data.kelas[5] }} siswa</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="grid-2" style="align-items:start">
+  <!-- Kiri: Daftar Siswa Kelas -->
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">Siswa Kelas {{ data.kelas[2] }}</h2>
+        <p class="card-sub">Total {{ data.siswa | length }} siswa terdaftar di kelas ini.</p>
+      </div>
+      {% if user.peran == "administrator" %}
+      <a href="/datakelas/{{ data.kelas[0] }}/edit" class="btn btn-secondary btn-sm">Atur Siswa</a>
+      {% endif %}
+    </div>
+    <div class="filter-bar">
+      <div class="filter-item grow">
+        <input id="cari-siswa-detail" type="search" class="input" placeholder="Cari cepat nama atau NIS siswa di kelas ini..." oninput="filterSiswaDetail(this.value)">
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="table" id="tabel-siswa-detail">
+        <thead>
+          <tr>
+            <th style="width:48px">No</th>
+            <th>NIS / NISN</th>
+            <th>Nama Siswa</th>
+            <th>L/P</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in data.siswa %}
+          <tr data-cari="{{ s[1] | lower }} {{ s[2] | lower }} {{ s[3] | lower }}">
+            <td class="tabular text-muted">{{ loop.index }}</td>
+            <td class="mono">{{ s[2] }}{% if s[3] %}<div class="text-muted">NISN: {{ s[3] }}</div>{% endif %}</td>
+            <td><strong>{{ s[1] }}</strong>{% if s[4] %}<div class="text-muted mono">No. Peserta: {{ s[4] }}</div>{% endif %}</td>
+            <td>{{ s[5] }}</td>
+            <td>{% if s[6] == 1 %}<span class="badge badge-ok">Aktif</span>{% else %}<span class="badge badge-muted">Nonaktif</span>{% endif %}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="text-muted">Belum ada siswa di kelas ini. Klik <strong>Edit Kelas</strong> untuk menambahkan siswa.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Kanan: Struktur Organisasi Kelas (18 Jabatan Persis cbt) -->
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">Struktur Organisasi Kelas {{ data.kelas[2] }}</h2>
+        <p class="card-sub">Diisi oleh Wali Kelas atau Administrator (18 jabatan lengkap).</p>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="var f=document.getElementById('form-edit-struktur'); f.hidden=!f.hidden;">Atur Pengurus</button>
+    </div>
+
+    <div id="form-edit-struktur" hidden style="padding:16px 18px;border-bottom:1px solid var(--border);background:var(--bg-subtle)">
+      <form method="post" action="/datakelas/{{ data.kelas[0] }}/struktur">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <div class="grid-2" style="gap:10px;margin-bottom:12px">
+          {% for st in data.struktur %}
+          {% if st[0] > 1 %}
+          <div>
+            <label class="form-label">{{ st[0] }}. {{ st[1] }}</label>
+            <select name="pos_{{ st[0] - 1 }}" class="select" data-searchable="1">
+              <option value="0">-- Belum dipilih --</option>
+              {% for s in data.siswa %}
+              <option value="{{ s[0] }}" {% if s[0] == st[3] %}selected{% endif %}>{{ s[1] }} ({{ s[2] }})</option>
+              {% endfor %}
+            </select>
+          </div>
+          {% endif %}
+          {% endfor %}
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn btn-secondary" onclick="document.getElementById('form-edit-struktur').hidden=true">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan Struktur Organisasi</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th style="width:48px">No</th>
+            <th style="width:190px">Jabatan</th>
+            <th>Nama Pemegang</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for st in data.struktur %}
+          <tr>
+            <td class="tabular text-muted">{{ st[0] }}</td>
+            <td><strong>{{ st[1] }}</strong></td>
+            <td>{% if st[2] %}{{ st[2] }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+function filterSiswaDetail(q) {
+  var kw = (q || "").trim().toLowerCase();
+  document.querySelectorAll("#tabel-siswa-detail tbody tr[data-cari]").forEach(function (tr) {
+    tr.style.display = !kw || tr.getAttribute("data-cari").indexOf(kw) !== -1 ? "" : "none";
+  });
+}
+</script>
+{% endblock %}

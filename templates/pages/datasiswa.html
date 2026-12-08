@@ -1,0 +1,159 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Data Siswa</h1>
+    <p class="page-desc">Kelola peserta didik, filter ketat tahun/kelas/status, aksi massal (Lulus/Pindah/Keluar), dan ekspor Excel.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/datasiswa" class="btn btn-secondary">Reload</a>
+    {% if user.peran == "administrator" %}
+    <a href="/dataalumni" class="btn btn-secondary">Kelulusan &amp; Alumni</a>
+    <button type="button" class="btn btn-primary" onclick="document.getElementById('modal-tambah-siswa').hidden=false">+ Tambah Siswa</button>
+    {% endif %}
+    <a href="/cbtcetak" class="btn btn-secondary">Kartu Peserta A4</a>
+    <a href="/datasiswa/ekspor?kelas={{ data.kelas_id }}" hx-boost="false" class="btn btn-secondary">Ekspor Excel (.xlsx)</a>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" action="/datasiswa" class="filter-bar">
+    <div class="filter-item grow"><label class="form-label">Cari Siswa</label><input name="q" type="search" class="input" value="{{ data.cari }}" placeholder="Nama, NIS, NISN, nomor peserta..."></div>
+    <div class="filter-item">
+      <label class="form-label">Tahun Pelajaran</label>
+      <select name="tahun" class="select">
+        <option value="0" {% if data.tahun_id == 0 %}selected{% endif %}>Semua Tahun</option>
+        {% for tp in data.daftar_tahun %}<option value="{{ tp[0] }}" {% if tp[0] == data.tahun_id %}selected{% endif %}>{{ tp[1] }} {{ tp[2] | label_semester }}{% if tp[3] == 1 %} (Aktif){% endif %}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="filter-item">
+      <label class="form-label">Status</label>
+      <select name="status" class="select" data-no-search="1">
+        <option value="" {% if data.status == "" %}selected{% endif %}>Semua Status</option>
+        <option value="aktif" {% if data.status == "aktif" %}selected{% endif %}>Siswa Aktif</option>
+        <option value="nonaktif" {% if data.status == "nonaktif" %}selected{% endif %}>Akun Nonaktif</option>
+        <option value="tanpa_kelas" {% if data.status == "tanpa_kelas" %}selected{% endif %}>Belum Punya Kelas</option>
+      </select>
+    </div>
+    <div class="filter-item">
+      <label class="form-label">Tingkat</label>
+      <select name="tingkat" class="select">
+        <option value="">Semua Tingkat</option>
+        <option value="X" {% if data.tingkat == "X" %}selected{% endif %}>Tingkat X</option>
+        <option value="XI" {% if data.tingkat == "XI" %}selected{% endif %}>Tingkat XI</option>
+        <option value="XII" {% if data.tingkat == "XII" %}selected{% endif %}>Tingkat XII</option>
+      </select>
+    </div>
+    <div class="filter-item">
+      <label class="form-label">Kelas</label>
+      <select name="kelas" class="select">
+        <option value="0">Semua Kelas</option>
+        {% for k in data.daftar_kelas %}<option value="{{ k[0] }}" {% if k[0] == data.kelas_id %}selected{% endif %}>{{ k[1] }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Terapkan</button>
+  </form>
+
+  {% if user.peran == "administrator" %}
+  <form method="post" action="/datasiswa/aksi-massal" style="padding:10px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-wrap:wrap" onsubmit="return syncBulkSiswa()">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" id="bulk-siswa-ids" name="ids" value="">
+    <span class="text-muted" style="font-weight:600">Aksi Massal Terpilih:</span>
+    <select id="bulk-siswa-aksi" name="aksi" class="select" data-no-search="1" style="width:220px">
+      <option value="lulus">Set sebagai LULUS (ke Alumni)</option>
+      <option value="pindah">Set sebagai PINDAH (ke Alumni)</option>
+      <option value="keluar">Set sebagai KELUAR (ke Alumni)</option>
+      <option value="aktifkan">Aktifkan Akun</option>
+      <option value="nonaktifkan">Nonaktifkan Akun</option>
+      <option value="hapus">Hapus Permanen</option>
+    </select>
+    <button type="submit" class="btn btn-danger-outline">Jalankan Aksi</button>
+    <span class="text-muted" style="margin-left:auto">Menampilkan <strong>{{ data.daftar | length }}</strong> siswa</span>
+  </form>
+  {% endif %}
+
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          {% if user.peran == "administrator" %}<th style="width:40px"><input type="checkbox" onchange="document.querySelectorAll('.chk-siswa').forEach(function(c){c.checked=this.checked;}.bind(this))"></th>{% endif %}
+          <th style="width:48px">No.</th>
+          <th>Nama Siswa</th>
+          <th>NIS / NISN</th>
+          <th>Kelas</th>
+          <th>L/P</th>
+          <th>No. Peserta</th>
+          <th>Status</th>
+          {% if user.peran == "administrator" %}<th class="text-right">Aksi</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in data.daftar %}
+        <tr>
+          {% if user.peran == "administrator" %}<td><input type="checkbox" class="chk-siswa" value="{{ s[0] }}"></td>{% endif %}
+          <td class="tabular text-muted">{{ loop.index }}</td>
+          <td><strong>{{ s[1] }}</strong><div class="text-muted mono">{{ s[2] }}</div></td>
+          <td class="mono">{{ s[3] }}{% if s[4] %}<div class="text-muted">NISN: {{ s[4] }}</div>{% endif %}</td>
+          <td><span class="badge {% if s[7] == 'Belum Punya Kelas' %}badge-warn{% else %}badge-info{% endif %}">{{ s[7] }}</span></td>
+          <td>{{ s[6] }}</td>
+          <td class="mono">{{ s[5] | default('—') }}</td>
+          <td>{% if s[9] == 1 %}<span class="badge badge-ok">Aktif</span>{% else %}<span class="badge badge-muted">Nonaktif</span>{% endif %}</td>
+          {% if user.peran == "administrator" %}
+          <td class="text-right" style="white-space:nowrap">
+            <a href="/datasiswa/{{ s[0] }}/edit" class="btn btn-secondary btn-sm">Edit</a>
+          </td>
+          {% endif %}
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="text-muted">Tidak ada siswa yang sesuai dengan filter ini.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if user.peran == "administrator" %}
+<div id="modal-tambah-siswa" class="modal-backdrop" hidden role="dialog" aria-modal="true">
+  <div class="modal-box" style="max-width:600px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+      <h3 class="modal-title" style="margin:0">+ Tambah Siswa Baru</h3>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('modal-tambah-siswa').hidden=true">&times;</button>
+    </div>
+    <form method="post" action="/datasiswa/tambah" autocomplete="off">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="grid-2" style="margin-bottom:12px">
+        <div class="form-row"><label class="form-label">Nama Lengkap*</label><input name="nama_lengkap" class="input" required autocomplete="off"></div>
+        <div class="form-row"><label class="form-label">Username*</label><input name="nama_pengguna" class="input mono" required autocomplete="off"></div>
+        <div class="form-row"><label class="form-label">NIS*</label><input name="nis" class="input mono" required autocomplete="off"></div>
+        <div class="form-row"><label class="form-label">NISN</label><input name="nisn" class="input mono" autocomplete="off"></div>
+        <div class="form-row">
+          <label class="form-label">Kelas*</label>
+          <select name="kelas_id" class="select" required>
+            {% for k in data.daftar_kelas %}<option value="{{ k[0] }}">{{ k[1] }} ({{ k[2] }})</option>{% endfor %}
+          </select>
+        </div>
+        <div class="form-row">
+          <label class="form-label">Jenis Kelamin</label>
+          <select name="jenis_kelamin" class="select"><option value="L">Laki-laki (L)</option><option value="P">Perempuan (P)</option></select>
+        </div>
+        <div class="form-row"><label class="form-label">Nomor Peserta (Opsional)</label><input name="nomor_peserta" class="input mono" autocomplete="off"></div>
+        <div class="form-row"><label class="form-label">Kata Sandi (Opsional)</label><input name="kata_sandi" type="password" class="input" placeholder="Default: SmanbenSiswa2026!" autocomplete="new-password"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-tambah-siswa').hidden=true">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Siswa</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function syncBulkSiswa() {
+  var ids = [];
+  document.querySelectorAll(".chk-siswa:checked").forEach(function (c) { ids.push(c.value); });
+  if (!ids.length) { window.CBTGaruda && window.CBTGaruda.showToast("Centang minimal satu siswa terlebih dahulu.", true); return false; }
+  document.getElementById("bulk-siswa-ids").value = ids.join(",");
+  return true;
+}
+</script>
+{% endif %}
+{% endblock %}

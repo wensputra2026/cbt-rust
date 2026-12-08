@@ -1,0 +1,105 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Anggota Ekstrakurikuler — {{ data.ekstra[2] }}</h1>
+    <p class="page-desc">Kode: <span class="mono">{{ data.ekstra[1] }}</span> &middot; Pembina: <strong>{{ data.ekstra[3] }}</strong> &middot; Jadwal: {{ data.ekstra[4] | default('-') }}</p>
+  </div>
+  <div class="page-actions">
+    <a href="/dataekstra" class="btn btn-secondary">&larr; Kembali ke Ekstrakurikuler</a>
+  </div>
+</div>
+
+<div class="grid-tp">
+  <!-- Kiri: Kelola Anggota per Kelas -->
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">Pilih Anggota Siswa per Kelas</h2>
+        <p class="card-sub">Pilih kelas lalu centang siswa yang mengikuti ekstrakurikuler ini.</p>
+      </div>
+    </div>
+    <form method="get" action="/dataekstra/{{ data.ekstra[0] }}/detail" class="filter-bar">
+      <div class="filter-item grow">
+        <label class="form-label">Pilih Kelas</label>
+        <select name="kelas" class="select" data-searchable="1">
+          {% for k in data.daftar_kelas %}
+          <option value="{{ k[0] }}" {% if k[0] == data.kelas_id %}selected{% endif %}>{{ k[1] }} (Tingkat {{ k[2] }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary">Tampilkan Siswa</button>
+    </form>
+    <div class="card-body">
+      <form method="post" action="/dataekstra/{{ data.ekstra[0] }}/anggota" onsubmit="syncAnggotaEkstra()">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="kelas_id" value="{{ data.kelas_id }}">
+        <input type="hidden" id="inp-anggota-ids" name="siswa_ids" value="">
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th style="width:42px"><input type="checkbox" onchange="document.querySelectorAll('.chk-ek-siswa').forEach(function(c){c.checked=this.checked;}.bind(this))"></th>
+                <th style="width:48px">No</th>
+                <th>Nama Siswa</th>
+                <th>NIS</th>
+                <th>L/P</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for s in data.siswa_kelas %}
+              <tr>
+                <td><input type="checkbox" class="chk-ek-siswa" value="{{ s[0] }}" {% if s[0] in data.anggota_ids %}checked{% endif %}></td>
+                <td class="text-muted tabular">{{ loop.index }}</td>
+                <td><strong>{{ s[1] }}</strong></td>
+                <td class="mono">{{ s[2] }}</td>
+                <td>{{ s[3] }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="5" class="text-muted">Tidak ada siswa aktif di kelas ini.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div style="margin-top:14px;display:flex;justify-content:flex-end">
+          <button type="submit" class="btn btn-primary">Simpan Anggota Kelas Ini</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Kanan: Ringkasan Seluruh Anggota -->
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">Total Anggota Terdaftar ({{ data.anggota_semua | length }})</h2>
+        <p class="card-sub">Daftar gabungan seluruh siswa dari semua kelas.</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>No</th><th>Nama Siswa</th><th>Kelas</th></tr></thead>
+        <tbody>
+          {% for a in data.anggota_semua %}
+          <tr>
+            <td class="text-muted tabular">{{ loop.index }}</td>
+            <td><strong>{{ a[1] }}</strong><div class="text-muted mono">{{ a[2] }}</div></td>
+            <td><span class="badge badge-info">{{ a[3] }}</span></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="3" class="text-muted">Belum ada anggota terdaftar.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+function syncAnggotaEkstra() {
+  var ids = [];
+  document.querySelectorAll(".chk-ek-siswa:checked").forEach(function (c) { ids.push(c.value); });
+  document.getElementById("inp-anggota-ids").value = ids.join(",");
+}
+</script>
+{% endblock %}

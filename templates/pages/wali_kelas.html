@@ -1,0 +1,24 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head"><div><h1 class="page-title">{{ judul }}</h1><p class="page-desc">Modul pendampingan kelas bagi guru yang ditugaskan sebagai Wali Kelas.</p></div></div>
+<div class="card">
+  <div class="table-wrap">
+    {% if data.mode == "siswa" %}
+    <table class="table">
+      <thead><tr><th>No.</th><th>Nama Siswa</th><th>NIS</th><th>Kelas</th><th>L/P</th></tr></thead>
+      <tbody>{% for s in data.siswa %}<tr><td class="text-muted">{{ loop.index }}</td><td><strong>{{ s[1] }}</strong></td><td class="mono">{{ s[2] }}</td><td><span class="badge badge-info">{{ s[3] }}</span></td><td>{{ s[4] }}</td></tr>{% else %}<tr><td colspan="5" class="text-muted">Belum ada siswa binaan.</td></tr>{% endfor %}</tbody>
+    </table>
+    {% elif data.mode == "struktur" %}
+    <table class="table">
+      <thead><tr><th>No.</th><th>Kelas</th><th>Jabatan</th><th>Nama Siswa</th></tr></thead>
+      <tbody>{% for s in data.struktur %}<tr><td class="text-muted">{{ loop.index }}</td><td>{{ s[1] }}</td><td><strong>{{ s[2] }}</strong></td><td>{{ s[3] }}</td></tr>{% else %}<tr><td colspan="4" class="text-muted">Struktur kelas belum diisi.</td></tr>{% endfor %}</tbody>
+    </table>
+    {% else %}
+    <table class="table">
+      <thead><tr><th>Tanggal</th><th>Kelas</th><th>Siswa</th><th>Kategori</th><th>Catatan</th></tr></thead>
+      <tbody>{% for c in data.catatan %}<tr><td class="tabular">{{ c[5] }}</td><td>{{ c[1] }}</td><td><strong>{{ c[2] }}</strong></td><td><span class="badge badge-info">{{ c[3] }}</span></td><td>{{ c[4] }}</td></tr>{% else %}<tr><td colspan="5" class="text-muted">Belum ada catatan wali kelas.</td></tr>{% endfor %}</tbody>
+    </table>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

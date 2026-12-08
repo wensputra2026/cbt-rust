@@ -1,0 +1,71 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Pengumuman Sekolah</h1>
+    <p class="page-desc">Informasi resmi jadwal ujian, tata tertib, dan pemberitahuan bagi guru maupun peserta didik.</p>
+  </div>
+</div>
+
+{% if user.peran != "siswa" %}
+<div class="card">
+  <div class="card-head"><h2 class="card-title">Terbitkan Pengumuman Baru</h2></div>
+  <div class="card-body">
+    <form method="post" action="/pengumuman">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="grid-2">
+        <div class="form-row">
+          <label class="form-label">Judul Pengumuman</label>
+          <input name="judul" type="text" class="input" required placeholder="Contoh: Jadwal PAS Semester Ganjil 2026/2027">
+        </div>
+        <div class="form-row">
+          <label class="form-label">Target Penerima</label>
+          <select name="target_peran" class="select">
+            <option value="semua">Semua Pengguna (Guru &amp; Siswa)</option>
+            <option value="guru">Khusus Guru</option>
+            <option value="siswa">Khusus Siswa</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <label class="form-label">Isi Pengumuman</label>
+        <textarea name="isi" rows="3" class="textarea" required></textarea>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <label style="display:flex;align-items:center;gap:8px;font-size:0.85rem">
+          <input type="checkbox" name="penting" value="1"> Tandai sebagai Pengumuman Penting
+        </label>
+        <button type="submit" class="btn btn-primary">Terbitkan Pengumuman</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-head"><h2 class="card-title">Daftar Pengumuman ({{ data.daftar | length }})</h2></div>
+  <div class="card-body">
+    {% for p in data.daftar %}
+    <div style="padding:12px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:14px">
+      <div>
+        <div>
+          {% if p[4] == 1 %}<span class="badge badge-warn">Penting</span>{% endif %}
+          <span class="badge badge-info">{{ p[3] }}</span>
+          <strong style="margin-left:6px">{{ p[1] }}</strong>
+        </div>
+        <p style="margin:6px 0 4px;color:var(--text-muted)">{{ p[2] }}</p>
+        <div class="text-muted">{{ p[5] }}</div>
+      </div>
+      {% if user.peran == "administrator" or user.peran == "proktor" %}
+      <form method="post" action="/pengumuman/{{ p[0] }}/hapus" data-konfirmasi="Hapus pengumuman ini?">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-danger-outline btn-sm">Hapus</button>
+      </form>
+      {% endif %}
+    </div>
+    {% else %}
+    <p class="text-muted">Belum ada pengumuman yang diterbitkan.</p>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

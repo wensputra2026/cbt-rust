@@ -1,0 +1,179 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Kelulusan &amp; Data Alumni</h1>
+    <p class="page-desc">Luluskan siswa tingkat akhir ke arsip alumni, kelola data pindah/keluar, edit alumni, atau batalkan kelulusan.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/dataalumni" class="btn btn-secondary">Reload</a>
+    {% if user.peran == "administrator" %}
+    <button type="button" class="btn btn-primary" onclick="document.getElementById('modal-tambah-alumni').hidden=false">+ Tambah Alumni</button>
+    {% endif %}
+    <a href="/dataalumni/ekspor" hx-boost="false" class="btn btn-secondary">Ekspor Excel (.xlsx)</a>
+  </div>
+</div>
+
+{% if user.peran == "administrator" %}
+<div class="card">
+  <div class="card-head"><h2 class="card-title">Proses Kelulusan per Kelas (Generate Alumni)</h2></div>
+  <div class="card-body">
+    <form method="post" action="/dataalumni/luluskan" class="form-grid-2" data-konfirmasi="Luluskan seluruh siswa aktif di kelas ini dan pindahkan ke arsip alumni?">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div>
+        <label class="form-label">Pilih Kelas</label>
+        <select name="kelas_id" class="select">{% for k in data.kelas_xii %}<option value="{{ k[0] }}">{{ k[1] }}</option>{% endfor %}</select>
+      </div>
+      <div><label class="form-label">Tahun Lulus</label><input name="tahun_lulus" type="number" class="input tabular" value="2026" min="2020" max="2040"></div>
+      <button type="submit" class="btn btn-primary">Luluskan Kelas</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <form method="get" action="/dataalumni" class="filter-bar">
+    <div class="filter-item grow"><label class="form-label">Cari Alumni</label><input name="q" type="search" class="input" value="{{ data.cari }}" placeholder="Nama, NIS, atau NISN..."></div>
+    <div class="filter-item">
+      <label class="form-label">Kategori Status</label>
+      <select name="status" class="select" data-no-search="1">
+        <option value="" {% if data.status == "" %}selected{% endif %}>Semua (Lulus/Pindah/Keluar)</option>
+        <option value="Lulus" {% if data.status == "Lulus" %}selected{% endif %}>Lulus</option>
+        <option value="Pindah" {% if data.status == "Pindah" %}selected{% endif %}>Pindah</option>
+        <option value="Keluar" {% if data.status == "Keluar" %}selected{% endif %}>Keluar</option>
+      </select>
+    </div>
+    <div class="filter-item">
+      <label class="form-label">Tahun Lulus</label>
+      <select name="tahun" class="select" data-no-search="1">
+        <option value="0">Semua Tahun</option>
+        {% for t in data.daftar_tahun_lulus %}<option value="{{ t[0] }}" {% if data.tahun == t[0] %}selected{% endif %}>{{ t[0] }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="filter-item">
+      <label class="form-label">Kelas Akhir</label>
+      <select name="kelas" class="select">
+        <option value="">Semua Kelas Akhir</option>
+        {% for kl in data.daftar_kelas_akhir %}<option value="{{ kl[0] }}" {% if data.kelas == kl[0] %}selected{% endif %}>{{ kl[0] }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Terapkan</button>
+  </form>
+
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th style="width:48px">No.</th>
+          <th>NIS / NISN</th>
+          <th>Nama Alumni</th>
+          <th>Kelas Akhir</th>
+          <th>Jurusan</th>
+          <th>Tahun</th>
+          <th>Status</th>
+          {% if user.peran == "administrator" %}<th class="text-right">Aksi</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in data.daftar %}
+        <tr>
+          <td class="text-muted tabular">{{ loop.index }}</td>
+          <td class="mono">{{ a[1] }}{% if a[2] %}<div class="text-muted">NISN: {{ a[2] }}</div>{% endif %}</td>
+          <td><strong>{{ a[3] }}</strong>{% if a[8] %}<div class="text-muted">{{ a[8] }}</div>{% endif %}</td>
+          <td>{{ a[4] }}</td>
+          <td>{{ a[5] }}</td>
+          <td class="tabular">{{ a[6] }}</td>
+          <td><span class="badge {% if a[7] == 'Lulus' %}badge-ok{% elif a[7] == 'Pindah' %}badge-info{% else %}badge-warn{% endif %}">{{ a[7] }}</span></td>
+          {% if user.peran == "administrator" %}
+          <td class="text-right" style="white-space:nowrap">
+            <button type="button" class="btn btn-secondary btn-sm"
+              data-id="{{ a[0] }}" data-nis="{{ a[1] }}" data-nisn="{{ a[2] }}" data-nama="{{ a[3] }}"
+              data-kelas="{{ a[4] }}" data-jur="{{ a[5] }}" data-tahun="{{ a[6] }}" data-st="{{ a[7] }}" data-telp="{{ a[8] }}"
+              onclick="bukaEditAlumni(this)">Edit</button>
+            <form method="post" action="/dataalumni/{{ a[0] }}/batalkan" style="display:inline" data-konfirmasi="Batalkan status {{ a[7] }} untuk {{ a[3] }} dan aktifkan kembali di Data Siswa?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-secondary btn-sm">Batalkan</button>
+            </form>
+            <form method="post" action="/dataalumni/{{ a[0] }}/hapus" style="display:inline" data-konfirmasi="Hapus data alumni {{ a[3] }}?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-danger-outline btn-sm">Hapus</button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="text-muted">Belum ada data alumni pada filter ini.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if user.peran == "administrator" %}
+<div id="modal-tambah-alumni" class="modal-backdrop" hidden role="dialog" aria-modal="true">
+  <div class="modal-box" style="max-width:560px">
+    <h3 class="modal-title">+ Tambah Data Alumni</h3>
+    <form method="post" action="/dataalumni/tambah">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="grid-2" style="margin-top:12px">
+        <div class="form-row"><label class="form-label">Nama Lengkap*</label><input name="nama_lengkap" class="input" required></div>
+        <div class="form-row"><label class="form-label">NIS*</label><input name="nis" class="input mono" required></div>
+        <div class="form-row"><label class="form-label">NISN</label><input name="nisn" class="input mono"></div>
+        <div class="form-row"><label class="form-label">Kelas Akhir*</label><input name="kelas_terakhir" class="input" required placeholder="XII Merdeka 1"></div>
+        <div class="form-row"><label class="form-label">Jurusan</label><input name="jurusan_terakhir" class="input" value="Kurikulum Merdeka"></div>
+        <div class="form-row"><label class="form-label">Tahun Lulus*</label><input name="tahun_lulus" type="number" class="input tabular" value="2026" required></div>
+        <div class="form-row">
+          <label class="form-label">Status</label>
+          <select name="status_lanjut" class="select" data-no-search="1"><option value="Lulus">Lulus</option><option value="Pindah">Pindah</option><option value="Keluar">Keluar</option></select>
+        </div>
+        <div class="form-row"><label class="form-label">Nomor Telepon / Ijazah</label><input name="nomor_telepon" class="input"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-tambah-alumni').hidden=true">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Alumni</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="modal-edit-alumni" class="modal-backdrop" hidden role="dialog" aria-modal="true">
+  <div class="modal-box" style="max-width:560px">
+    <h3 class="modal-title">Edit Data Alumni</h3>
+    <form id="form-edit-alumni" method="post" action="/dataalumni/0/edit">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="grid-2" style="margin-top:12px">
+        <div class="form-row"><label class="form-label">Nama Lengkap*</label><input id="ea-nama" name="nama_lengkap" class="input" required></div>
+        <div class="form-row"><label class="form-label">NIS*</label><input id="ea-nis" name="nis" class="input mono" required></div>
+        <div class="form-row"><label class="form-label">NISN</label><input id="ea-nisn" name="nisn" class="input mono"></div>
+        <div class="form-row"><label class="form-label">Kelas Akhir*</label><input id="ea-kelas" name="kelas_terakhir" class="input" required></div>
+        <div class="form-row"><label class="form-label">Jurusan</label><input id="ea-jur" name="jurusan_terakhir" class="input"></div>
+        <div class="form-row"><label class="form-label">Tahun Lulus*</label><input id="ea-tahun" name="tahun_lulus" type="number" class="input tabular" required></div>
+        <div class="form-row">
+          <label class="form-label">Status</label>
+          <select id="ea-st" name="status_lanjut" class="select" data-no-search="1"><option value="Lulus">Lulus</option><option value="Pindah">Pindah</option><option value="Keluar">Keluar</option></select>
+        </div>
+        <div class="form-row"><label class="form-label">Nomor Telepon / Ijazah</label><input id="ea-telp" name="nomor_telepon" class="input"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-edit-alumni').hidden=true">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function bukaEditAlumni(btn) {
+  document.getElementById("form-edit-alumni").action = "/dataalumni/" + btn.dataset.id + "/edit";
+  document.getElementById("ea-nama").value = btn.dataset.nama;
+  document.getElementById("ea-nis").value = btn.dataset.nis;
+  document.getElementById("ea-nisn").value = btn.dataset.nisn;
+  document.getElementById("ea-kelas").value = btn.dataset.kelas;
+  document.getElementById("ea-jur").value = btn.dataset.jur;
+  document.getElementById("ea-tahun").value = btn.dataset.tahun;
+  document.getElementById("ea-st").value = btn.dataset.st;
+  document.getElementById("ea-telp").value = btn.dataset.telp;
+  document.getElementById("modal-edit-alumni").hidden = false;
+}
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Masuk — CBT Garuda</title>
+  <link rel="icon" href="{% if logo_kiri %}{{ logo_kiri }}{% else %}/favicon.ico{% endif %}">
+  <link rel="stylesheet" href="/static/css/app.css?v=20261208c">
+  <script src="/static/js/app.js?v=20261208c" defer></script>
+</head>
+<body>
+  <div class="login-shell"{% if latar_login %} style="background-image:linear-gradient(rgba(15,23,42,0.65),rgba(15,118,110,0.65)),url('{{ latar_login }}')"{% endif %}>
+    <div class="login-card">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px">
+        {% if logo_kiri %}
+        <img src="{{ logo_kiri }}" alt="Logo" class="brand-logo" style="width:48px;height:48px">
+        {% else %}
+        <div class="brand-logo" style="width:48px;height:48px;font-size:1.1rem">CG</div>
+        {% endif %}
+        <div>
+          <h1 style="margin:0;font-size:1.25rem;font-weight:700">CBT Garuda</h1>
+          <div class="text-muted">{{ nama_sekolah }} &middot; {{ tahun_aktif }}</div>
+        </div>
+      </div>
+
+      {% if flash_ok %}<div hidden data-toast="{{ flash_ok }}" data-toast-type="ok"></div>{% endif %}
+      {% if flash_err %}<div hidden data-toast="{{ flash_err }}" data-toast-type="err"></div>{% endif %}
+
+      <form method="post" action="/masuk">
+        <input type="hidden" name="_csrf" value="{{ data.csrf_login }}">
+        <div class="form-row">
+          <label class="form-label" for="nama_pengguna">Username / Email SSO / NIP / NIS / No. Peserta</label>
+          <input id="nama_pengguna" name="nama_pengguna" type="text" class="input" required autofocus placeholder="Masukkan akun Anda...">
+        </div>
+        <div class="form-row">
+          <label class="form-label" for="kata_sandi">Kata Sandi</label>
+          <input id="kata_sandi" name="kata_sandi" type="password" class="input" required placeholder="Masukkan kata sandi...">
+        </div>
+        <button type="submit" class="btn btn-primary btn-full" style="margin-top:6px;padding:10px">Masuk ke Aplikasi</button>
+      </form>
+      <p class="text-muted" style="text-align:center;margin:16px 0 0">Sistem Ujian Berbasis Komputer &middot; Cepat, Ringan &amp; Andal</p>
+    </div>
+  </div>
+</body>
+</html>

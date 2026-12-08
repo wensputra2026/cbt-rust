@@ -1,0 +1,69 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Halo, {{ user.nama_lengkap }}</h1>
+    <p class="page-desc">Pilih jadwal ujian yang tersedia di bawah ini, lalu masukkan token ujian dari pengawas.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/cbtsiswa/nilai" class="btn btn-secondary">Lihat Nilai Hasil</a>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2 class="card-title">Jadwal Ujian CBT Anda</h2></div>
+  <div class="card-body">
+    {% if data.ujian_aktif %}
+    <div class="grid-2">
+      {% for u in data.ujian_aktif %}
+      <div class="card" style="margin:0;border:1px solid var(--border-strong)">
+        <div class="card-body">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="badge badge-info">{{ u[3] }}</span>
+            {% if u[7] == "selesai" %}
+              <span class="badge badge-ok">Sudah Selesai</span>
+            {% elif u[7] == "sedang_mengerjakan" %}
+              <span class="badge badge-warn">Sedang Mengerjakan</span>
+            {% elif u[7] == "diblokir" %}
+              <span class="badge badge-err">Terkunci / Hubungi Pengawas</span>
+            {% else %}
+              <span class="badge badge-muted">Belum Mulai</span>
+            {% endif %}
+          </div>
+          <h3 style="margin:0 0 4px;font-size:1.05rem">{{ u[2] }}</h3>
+          <div class="text-muted" style="margin-bottom:12px">{{ u[1] }} &middot; Durasi {{ u[4] }} menit &middot; {{ u[5] }} s.d. {{ u[6] }}</div>
+          {% if u[7] == "sedang_mengerjakan" %}
+            <a href="/cbtsiswa/ujian/{{ u[0] }}" hx-boost="false" class="btn btn-primary btn-full">Lanjutkan Ujian</a>
+          {% elif u[7] == "belum_mulai" %}
+            <form method="post" action="/cbtsiswa/mulai/{{ u[0] }}" hx-boost="false" style="display:flex;gap:8px">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="text" name="token" class="input mono" required placeholder="TOKEN UJIAN" style="text-transform:uppercase">
+              <button type="submit" class="btn btn-primary">Mulai</button>
+            </form>
+          {% elif u[7] == "selesai" %}
+            <a href="/cbtsiswa/nilai" class="btn btn-secondary btn-full">Lihat Hasil</a>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-muted">Belum ada jadwal ujian aktif yang ditugaskan untuk akun Anda saat ini.</p>
+    {% endif %}
+  </div>
+</div>
+
+{% if data.pengumuman %}
+<div class="card">
+  <div class="card-head"><h2 class="card-title">Pengumuman Sekolah</h2></div>
+  <div class="card-body">
+    {% for p in data.pengumuman %}
+    <div style="padding:8px 0;border-bottom:1px solid var(--border)">
+      <strong>{{ p[1] }}</strong> <span class="text-muted">({{ p[4] }})</span>
+      <p style="margin:4px 0 0;color:var(--text-muted)">{{ p[2] }}</p>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

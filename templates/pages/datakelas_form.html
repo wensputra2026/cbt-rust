@@ -1,0 +1,273 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">{% if data.mode == "edit" %}Edit Kelas — {{ data.kelas[2] }}{% else %}Tambah Kelas Baru{% endif %}</h1>
+    <p class="page-desc">Atur identitas kelas, wali kelas, keanggotaan daftar siswa (dual-listbox), dan ketua kelas.</p>
+  </div>
+  <div class="page-actions">
+    <a href="{% if data.mode == 'edit' %}/datakelas/{{ data.kelas[0] }}/detail{% else %}/datakelas{% endif %}" class="btn btn-secondary">&larr; Kembali</a>
+    <button type="submit" form="form-kelas-lengkap" class="btn btn-primary">Simpan Kelas</button>
+  </div>
+</div>
+
+<form id="form-kelas-lengkap" method="post" action="{% if data.mode == 'edit' %}/datakelas/{{ data.kelas[0] }}/edit{% else %}/datakelas/add{% endif %}">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" id="input-siswa-ids" name="siswa_ids" value="{% for s in data.siswa_kelas %}{{ s[0] }}{% if not loop.last %},{% endif %}{% endfor %}">
+
+  <!-- Identitas Kelas -->
+  <div class="card">
+    <div class="card-head"><h2 class="card-title">Identitas Kelas</h2></div>
+    <div class="card-body">
+      <div class="grid-3">
+        <div class="form-row">
+          <label class="form-label">Nama Kelas*</label>
+          <input name="nama_kelas" class="input" value="{{ data.kelas[2] }}" placeholder="X Merdeka 1" required>
+        </div>
+        <div class="form-row">
+          <label class="form-label">Kode Kelas*</label>
+          <input name="kode_kelas" class="input mono" value="{{ data.kelas[1] }}" placeholder="X-MERDEKA-1" required>
+        </div>
+        <div class="form-row">
+          <label class="form-label">Jurusan*</label>
+          <select name="jurusan" class="select" data-searchable="1" required>
+            <option value="{{ data.kelas[4] }}" selected>{{ data.kelas[4] }}</option>
+            {% for j in data.daftar_jurusan %}
+            {% if j[2] != data.kelas[4] %}<option value="{{ j[2] }}">{{ j[2] }}</option>{% endif %}
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-row">
+          <label class="form-label">Level / Tingkat*</label>
+          <select name="tingkat" class="select" required>
+            {% for t in ['X','XI','XII','VII','VIII','IX'] %}
+            <option value="{{ t }}" {% if data.kelas[3] == t %}selected{% endif %}>Tingkat {{ t }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-row">
+          <label class="form-label">Wali Kelas</label>
+          <select name="wali_kelas_guru_id" class="select" data-searchable="1">
+            <option value="0">-- Belum Ditetapkan --</option>
+            {% for g in data.daftar_guru %}
+            <option value="{{ g[0] }}" {% if g[0] == data.kelas[5] %}selected{% endif %}>{{ g[1] }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-row">
+          <label class="form-label">Tahun Pelajaran &amp; Kapasitas</label>
+          <div style="display:flex;gap:8px">
+            <select name="tahun_pelajaran_id" class="select" style="flex:2" required>
+              {% for tp in data.daftar_tahun %}
+              <option value="{{ tp[0] }}" {% if tp[0] == data.kelas[7] %}selected{% endif %}>{{ tp[1] }} {{ tp[2] | label_semester }}{% if tp[3] == 1 %} (Aktif){% endif %}</option>
+              {% endfor %}
+            </select>
+            <input name="kapasitas" type="number" class="input tabular" style="width:86px;flex-shrink:0" value="{{ data.kelas[6] }}" min="1" max="200" title="Kapasitas Siswa">
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Daftar Siswa (Dual-Listbox) + Ketua Kelas -->
+  <div class="grid-tp">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Daftar Siswa Kelas</h2>
+          <p class="card-sub">Klik siswa untuk memindahkan antara daftar tersedia (kiri) dan anggota kelas ini (kanan).</p>
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.8rem;cursor:pointer">
+          <input type="checkbox" id="chk-tampil-kelas-lain">
+          <span>Tampilkan juga siswa dari kelas lain (mutasi)</span>
+        </label>
+      </div>
+      <div class="card-body">
+        <div class="dual-grid">
+          <!-- Panel Kiri: Tersedia -->
+          <div class="dual-box">
+            <div class="dual-head">
+              <span>Siswa Tersedia (<strong id="cnt-avail">0</strong>)</span>
+              <button type="button" id="btn-move-all-right" class="btn btn-secondary btn-sm">Pilih Semua &rarr;</button>
+            </div>
+            <div class="dual-search">
+              <input type="search" id="search-avail" class="input" placeholder="Cari siswa tersedia (nama / NIS)...">
+            </div>
+            <div id="list-avail" class="dual-list"></div>
+          </div>
+
+          <!-- Panel Kanan: Terpilih di Kelas -->
+          <div class="dual-box">
+            <div class="dual-head">
+              <span>Siswa di Kelas Ini (<strong id="cnt-sel">0</strong>)</span>
+              <button type="button" id="btn-move-all-left" class="btn btn-danger-outline btn-sm">&larr; Kosongkan</button>
+            </div>
+            <div class="dual-search">
+              <input type="search" id="search-sel" class="input" placeholder="Cari siswa di kelas ini...">
+            </div>
+            <div id="list-sel" class="dual-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Kanan: Ketua Kelas -->
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Ketua Kelas</h2>
+          <p class="card-sub">Otomatis tersinkronisasi dengan daftar siswa di kelas ini.</p>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="form-row">
+          <label class="form-label">Pilih Ketua Kelas</label>
+          <select id="select-ketua-kelas" name="ketua_siswa_id" class="select" data-no-search="1">
+            <option value="0">-- Belum Dipilih --</option>
+          </select>
+        </div>
+        <div class="text-muted" style="font-size:0.8rem;margin-top:8px">
+          Ketua kelas terpilih akan otomatis tercatat pada <strong>Struktur Organisasi Kelas</strong>. Jabatan pengurus lainnya (Wakil, Sekretaris, Bendahara, Sie) dapat diatur di halaman <strong>Detail Kelas</strong>.
+        </div>
+        <div style="margin-top:16px">
+          <button type="submit" class="btn btn-primary btn-full">Simpan Perubahan Kelas</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</form>
+
+<script>
+(function () {
+  var selectedData = {{ data.siswa_kelas | tojson }};
+  var availData = {{ data.siswa_tersedia | tojson }};
+  var initialKetua = {{ data.ketua_siswa_id }};
+
+  // Normalisasi: { id, nama, nis, asal, unassigned }
+  var selItems = selectedData.map(function (r) {
+    return { id: Number(r[0]), nama: r[1], nis: r[2], asal: "", unassigned: true };
+  });
+  var availItems = availData.map(function (r) {
+    return { id: Number(r[0]), nama: r[1], nis: r[2], asal: r[3], unassigned: Number(r[4]) === 1 };
+  });
+
+  var elAvail = document.getElementById("list-avail");
+  var elSel = document.getElementById("list-sel");
+  var inpSearchAvail = document.getElementById("search-avail");
+  var inpSearchSel = document.getElementById("search-sel");
+  var chkOther = document.getElementById("chk-tampil-kelas-lain");
+  var hiddenIds = document.getElementById("input-siswa-ids");
+  var selKetua = document.getElementById("select-ketua-kelas");
+  var cntAvail = document.getElementById("cnt-avail");
+  var cntSel = document.getElementById("cnt-sel");
+
+  function sortByName(a, b) { return a.nama.localeCompare(b.nama, "id"); }
+
+  function syncFormAndKetua() {
+    selItems.sort(sortByName);
+    hiddenIds.value = selItems.map(function (x) { return x.id; }).join(",");
+    var curKetua = Number(selKetua.value || initialKetua || 0);
+    selKetua.innerHTML = '<option value="0">-- Belum Dipilih --</option>';
+    var found = false;
+    selItems.forEach(function (x) {
+      var opt = document.createElement("option");
+      opt.value = String(x.id);
+      opt.textContent = x.nama + " — " + x.nis;
+      if (x.id === curKetua) { opt.selected = true; found = true; }
+      selKetua.appendChild(opt);
+    });
+    if (!found) selKetua.value = "0";
+    initialKetua = 0;
+  }
+
+  function render() {
+    var qA = (inpSearchAvail.value || "").trim().toLowerCase();
+    var qS = (inpSearchSel.value || "").trim().toLowerCase();
+    var showOther = chkOther.checked;
+
+    var visA = availItems.filter(function (x) {
+      if (!showOther && !x.unassigned) return false;
+      if (!qA) return true;
+      return (x.nama + " " + x.nis + " " + x.asal).toLowerCase().indexOf(qA) !== -1;
+    });
+    var visS = selItems.filter(function (x) {
+      if (!qS) return true;
+      return (x.nama + " " + x.nis).toLowerCase().indexOf(qS) !== -1;
+    });
+
+    cntAvail.textContent = visA.length;
+    cntSel.textContent = selItems.length;
+
+    elAvail.innerHTML = "";
+    if (!visA.length) {
+      elAvail.innerHTML = '<div class="dual-empty">' + (showOther ? 'Tidak ada siswa yang cocok.' : 'Tidak ada siswa tanpa kelas. Centang "Tampilkan juga siswa dari kelas lain" untuk memindahkan siswa antar kelas.') + '</div>';
+    } else {
+      visA.forEach(function (item) {
+        var row = document.createElement("button");
+        row.type = "button";
+        row.className = "dual-item";
+        row.innerHTML = '<span><strong>' + item.nama + '</strong><small class="mono text-muted"> ' + item.nis + (item.asal ? ' · ' + item.asal : '') + '</small></span><span class="dual-act">+ Tambah</span>';
+        row.addEventListener("click", function () {
+          availItems = availItems.filter(function (x) { return x.id !== item.id; });
+          selItems.push(item);
+          syncFormAndKetua();
+          render();
+        });
+        elAvail.appendChild(row);
+      });
+    }
+
+    elSel.innerHTML = "";
+    if (!visS.length) {
+      elSel.innerHTML = '<div class="dual-empty">Belum ada siswa dipilih di kelas ini.</div>';
+    } else {
+      visS.forEach(function (item) {
+        var row = document.createElement("button");
+        row.type = "button";
+        row.className = "dual-item is-selected";
+        row.innerHTML = '<span><strong>' + item.nama + '</strong><small class="mono text-muted"> ' + item.nis + '</small></span><span class="dual-act is-del">&times; Keluarkan</span>';
+        row.addEventListener("click", function () {
+          selItems = selItems.filter(function (x) { return x.id !== item.id; });
+          item.unassigned = true;
+          item.asal = "Dikeluarkan dari kelas";
+          availItems.push(item);
+          availItems.sort(sortByName);
+          syncFormAndKetua();
+          render();
+        });
+        elSel.appendChild(row);
+      });
+    }
+  }
+
+  document.getElementById("btn-move-all-right").addEventListener("click", function () {
+    var qA = (inpSearchAvail.value || "").trim().toLowerCase();
+    var showOther = chkOther.checked;
+    var toMove = [];
+    availItems = availItems.filter(function (x) {
+      var vis = (showOther || x.unassigned) && (!qA || (x.nama + " " + x.nis + " " + x.asal).toLowerCase().indexOf(qA) !== -1);
+      if (vis) { toMove.push(x); return false; }
+      return true;
+    });
+    selItems = selItems.concat(toMove);
+    syncFormAndKetua();
+    render();
+  });
+
+  document.getElementById("btn-move-all-left").addEventListener("click", function () {
+    selItems.forEach(function (x) { x.unassigned = true; x.asal = "Belum Punya Kelas"; availItems.push(x); });
+    selItems = [];
+    availItems.sort(sortByName);
+    syncFormAndKetua();
+    render();
+  });
+
+  inpSearchAvail.addEventListener("input", render);
+  inpSearchSel.addEventListener("input", render);
+  chkOther.addEventListener("change", render);
+
+  syncFormAndKetua();
+  render();
+})();
+</script>
+{% endblock %}

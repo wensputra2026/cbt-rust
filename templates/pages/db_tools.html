@@ -1,0 +1,46 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">{{ judul }}</h1>
+    <p class="page-desc">{% if data.mode == "clear" %}Kelola pembersihan data log lama dan sesi kedaluwarsa secara aman tanpa menyentuh data master.{% else %}Deteksi gambar base64 tertanam di dalam butir soal agar ukuran basis data tetap ringan untuk 2.000+ siswa.{% endif %}</p>
+  </div>
+</div>
+
+{% if data.mode == "clear" %}
+<div class="kpi-grid">
+  <div class="kpi-card"><div class="kpi-label">Total Log Aktivitas</div><div class="kpi-value">{{ data.jml_log }}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Log Pelanggaran</div><div class="kpi-value">{{ data.jml_pel }}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Sesi Kedaluwarsa</div><div class="kpi-value">{{ data.jml_sesi }}</div></div>
+</div>
+<div class="card">
+  <div class="card-head"><h2 class="card-title">Pembersihan Data Aman</h2></div>
+  <div class="card-body" style="display:flex;gap:10px;flex-wrap:wrap">
+    <form method="post" action="/dbclear" data-konfirmasi="Bersihkan seluruh sesi login yang sudah kedaluwarsa?">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="target" value="sesi">
+      <button type="submit" class="btn btn-primary">Bersihkan Sesi Kedaluwarsa</button>
+    </form>
+    <form method="post" action="/dbclear" data-konfirmasi="Hapus log aktivitas yang berusia lebih dari 30 hari?">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="target" value="log">
+      <button type="submit" class="btn btn-secondary">Hapus Log &gt; 30 Hari</button>
+    </form>
+    <form method="post" action="/dbclear" data-konfirmasi="Hapus log pelanggaran anti-cheat yang berusia lebih dari 30 hari?">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="target" value="pelanggaran">
+      <button type="submit" class="btn btn-danger-outline">Hapus Log Pelanggaran &gt; 30 Hari</button>
+    </form>
+  </div>
+</div>
+{% else %}
+<div class="kpi-grid">
+  <div class="kpi-card"><div class="kpi-label">Total Butir Soal</div><div class="kpi-value">{{ data.jml_soal }}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Soal Mengandung Base64</div><div class="kpi-value">{{ data.jml_base64 }}</div><div class="kpi-sub">Idealnya 0 (gambar disimpan di /uploads/)</div></div>
+</div>
+<div class="card"><div class="card-body">
+  {% if data.jml_base64 == 0 %}
+    <div class="alert alert-ok" style="margin:0">Basis data soal sudah bersih! Tidak ditemukan gambar base64 berukuran besar di tabel <code>soal</code>.</div>
+  {% else %}
+    <div class="alert alert-warn" style="margin:0">Ditemukan {{ data.jml_base64 }} soal dengan gambar base64. Gunakan unggahan media lokal atau impor Word (.docx) agar gambar otomatis tersimpan sebagai berkas statis ringan.</div>
+  {% endif %}
+</div></div>
+{% endif %}
+{% endblock %}

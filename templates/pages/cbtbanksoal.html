@@ -1,0 +1,241 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Bank Soal &amp; Butir Soal</h1>
+    <p class="page-desc">
+      {% if data.mode_guru %}
+      Daftar mata pelajaran disaring otomatis sesuai penugasan mengajar Anda pada Master Data Guru.
+      {% else %}
+      Kelola paket bank soal, salin/duplikat bank soal, impor rumus kimia Word (.docx), dan ekspor Excel (.xlsx).
+      {% endif %}
+    </p>
+  </div>
+  <div class="page-actions">
+    <a href="/cbtbanksoal?mode={{ data.mode_tampil }}" class="btn btn-secondary">Reload</a>
+    <a href="/cbtbanksoal/template-word" hx-boost="false" class="btn btn-secondary">Template Word (.docx)</a>
+    <a href="/cbtbanksoal?mode=table&q={{ data.cari }}&mapel={{ data.mapel_id }}&tingkat={{ data.tingkat }}&status={{ data.status }}" class="btn {% if data.mode_tampil == 'table' %}btn-primary{% else %}btn-secondary{% endif %}" title="Tampilan Tabel">Tabel</a>
+    <a href="/cbtbanksoal?mode=grid&q={{ data.cari }}&mapel={{ data.mapel_id }}&tingkat={{ data.tingkat }}&status={{ data.status }}" class="btn {% if data.mode_tampil == 'grid' %}btn-primary{% else %}btn-secondary{% endif %}" title="Tampilan Kartu">Kartu</a>
+    {% if user.peran != "proktor" %}
+    <button type="button" class="btn btn-primary" onclick="document.getElementById('modal-tambah-bank').hidden=false">+ Bank Soal</button>
+    {% endif %}
+  </div>
+</div>
+
+<div class="alert alert-info" style="font-size:0.82rem;display:flex;flex-wrap:wrap;gap:14px;align-items:center">
+  <strong>Kode Status Pemakaian:</strong>
+  <span><span class="badge badge-muted">Bebas</span> Belum dipakai jadwal (aman dihapus)</span>
+  <span><span class="badge badge-warn">Dipakai Jadwal</span> Terhubung ke jadwal ujian</span>
+  <span><span class="badge badge-ok">Sudah Dikerjakan</span> Sudah memiliki jawaban siswa</span>
+</div>
+
+<div class="card">
+  <form method="get" action="/cbtbanksoal" class="filter-bar">
+    <input type="hidden" name="mode" value="{{ data.mode_tampil }}">
+    <div class="filter-item grow"><label class="form-label">Cari Bank Soal</label><input name="q" type="search" class="input" value="{{ data.cari }}" placeholder="Kode, judul, atau mapel..."></div>
+    <div class="filter-item">
+      <label class="form-label">Mata Pelajaran</label>
+      <select name="mapel" class="select">
+        <option value="0">Semua Mapel</option>
+        {% for m in data.daftar_mapel %}<option value="{{ m[0] }}" {% if m[0] == data.mapel_id %}selected{% endif %}>{{ m[2] }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="filter-item">
+      <label class="form-label">Tingkat</label>
+      <select name="tingkat" class="select">
+        <option value="">Semua Tingkat</option>
+        {% for t in ['X','XI','XII','Semua'] %}<option value="{{ t }}" {% if data.tingkat == t %}selected{% endif %}>{{ t }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="filter-item">
+      <label class="form-label">Status</label>
+      <select name="status" class="select" data-no-search="1">
+        <option value="">Semua Status</option>
+        <option value="aktif" {% if data.status == 'aktif' %}selected{% endif %}>Aktif</option>
+        <option value="draf" {% if data.status == 'draf' %}selected{% endif %}>Draf</option>
+        <option value="arsip" {% if data.status == 'arsip' %}selected{% endif %}>Arsip</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Terapkan</button>
+  </form>
+
+  {% if user.peran != "proktor" and data.mode_tampil == "table" %}
+  <form method="post" action="/cbtbanksoal/hapus-massal" style="padding:10px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px" onsubmit="return syncBulkBank()">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" id="bulk-bank-ids" name="ids" value="">
+    <button type="submit" class="btn btn-danger-outline btn-sm">Hapus Bank Terpilih</button>
+    <span class="text-muted" style="margin-left:auto">Total <strong>{{ data.daftar | length }}</strong> bank soal</span>
+  </form>
+  {% endif %}
+
+  {% if data.mode_tampil == "grid" %}
+  <div class="card-body">
+    <div class="grid-3">
+      {% for b in data.daftar %}
+      <div class="card" style="margin-bottom:0;border-top:3px solid {% if b[10] > 0 %}var(--success){% elif b[9] > 0 %}var(--warning){% else %}var(--border-strong){% endif %}">
+        <div class="card-body">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px">
+            <span class="mono" style="font-weight:700;color:var(--primary)">{{ b[1] }}</span>
+            <span class="badge {% if b[6] == 'aktif' %}badge-ok{% else %}badge-muted{% endif %}">{{ b[6] }}</span>
+          </div>
+          <h3 style="margin:0 0 4px;font-size:0.95rem">{{ b[2] }}</h3>
+          <div class="text-muted" style="margin-bottom:10px">{{ b[3] }} &middot; Tingkat {{ b[4] }} &middot; {{ b[5] }}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+            <span class="badge badge-info">{{ b[7] }} butir soal</span>
+            {% if b[10] > 0 %}<span class="badge badge-ok">Sudah Dikerjakan</span>{% elif b[9] > 0 %}<span class="badge badge-warn">Dipakai {{ b[9] }} Jadwal</span>{% else %}<span class="badge badge-muted">Bebas</span>{% endif %}
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <a href="/cbtbanksoal/{{ b[0] }}" class="btn btn-primary btn-sm">Kelola Soal</a>
+            {% if user.peran != "proktor" %}
+            <button type="button" class="btn btn-secondary btn-sm"
+              data-id="{{ b[0] }}" data-kode="{{ b[1] }}" data-judul="{{ b[2] }}" data-mapel="{{ b[8] }}" data-tingkat="{{ b[4] }}" data-st="{{ b[6] }}"
+              onclick="bukaEditBank(this)">Edit</button>
+            <form method="post" action="/cbtbanksoal/{{ b[0] }}/salin" style="display:inline"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button type="submit" class="btn btn-secondary btn-sm">Salin</button></form>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      {% else %}
+      <div class="text-muted">Belum ada bank soal.</div>
+      {% endfor %}
+    </div>
+  </div>
+  {% else %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          {% if user.peran != "proktor" %}<th style="width:40px"><input type="checkbox" onchange="document.querySelectorAll('.chk-bank').forEach(function(c){c.checked=this.checked;}.bind(this))"></th>{% endif %}
+          <th data-priority="primary">Kode &amp; Judul Bank</th>
+          <th data-priority="secondary">Mata Pelajaran</th>
+          <th data-priority="secondary">Tingkat</th>
+          <th data-priority="secondary">Pembuat</th>
+          <th data-priority="summary" class="text-right">Butir</th>
+          <th data-priority="status">Status</th>
+          <th data-priority="secondary" class="text-right">Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in data.daftar %}
+        <tr>
+          {% if user.peran != "proktor" %}<td><input type="checkbox" class="chk-bank" value="{{ b[0] }}" {% if b[9] > 0 %}disabled title="Sedang dipakai jadwal"{% endif %}></td>{% endif %}
+          <td>
+            <a href="/cbtbanksoal/{{ b[0] }}"><strong>{{ b[2] }}</strong></a>
+            <div class="mono text-muted">{{ b[1] }}</div>
+          </td>
+          <td>{{ b[3] }}</td>
+          <td>{{ b[4] }}</td>
+          <td>{{ b[5] }}</td>
+          <td class="text-right tabular"><strong>{{ b[7] }}</strong> soal</td>
+          <td>
+            {% if b[6] == "aktif" %}<span class="badge badge-ok">Aktif</span>{% elif b[6] == "draf" %}<span class="badge badge-warn">Draf</span>{% else %}<span class="badge badge-muted">Arsip</span>{% endif %}
+            {% if b[10] > 0 %}<div class="text-muted">Dipakai siswa</div>{% elif b[9] > 0 %}<div class="text-muted">{{ b[9] }} jadwal</div>{% endif %}
+          </td>
+          <td class="text-right" style="white-space:nowrap">
+            <a href="/cbtbanksoal/{{ b[0] }}" class="btn btn-primary btn-sm">Soal</a>
+            {% if user.peran != "proktor" %}
+            <button type="button" class="btn btn-secondary btn-sm"
+              data-id="{{ b[0] }}" data-kode="{{ b[1] }}" data-judul="{{ b[2] }}" data-mapel="{{ b[8] }}" data-tingkat="{{ b[4] }}" data-st="{{ b[6] }}"
+              onclick="bukaEditBank(this)">Edit</button>
+            <form method="post" action="/cbtbanksoal/{{ b[0] }}/salin" style="display:inline" data-konfirmasi="Salin bank soal {{ b[2] }} beserta seluruh butir soalnya?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-secondary btn-sm">Salin</button>
+            </form>
+            {% if b[9] == 0 %}
+            <form method="post" action="/cbtbanksoal/{{ b[0] }}/hapus" style="display:inline" data-konfirmasi="Hapus bank soal {{ b[2] }}?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-danger-outline btn-sm">Hapus</button>
+            </form>
+            {% endif %}
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="text-muted">Belum ada bank soal.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
+{% if user.peran != "proktor" %}
+<div id="modal-tambah-bank" class="modal-backdrop" hidden role="dialog" aria-modal="true">
+  <div class="modal-box" style="max-width:560px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+      <h3 class="modal-title" style="margin:0">+ Buat Bank Soal Baru</h3>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('modal-tambah-bank').hidden=true">&times;</button>
+    </div>
+    <form method="post" action="/cbtbanksoal/tambah">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="grid-2" style="margin-bottom:12px">
+        <div class="form-row"><label class="form-label">Kode Bank*</label><input name="kode_bank" class="input mono" required placeholder="BS-KIM-XI-01"></div>
+        <div class="form-row"><label class="form-label">Tingkat*</label><select name="tingkat" class="select"><option>X</option><option>XI</option><option>XII</option><option>Semua</option></select></div>
+        <div class="form-row" style="grid-column:1/-1"><label class="form-label">Judul Bank Soal*</label><input name="judul_bank" class="input" required placeholder="PAS Kimia Kelas XI"></div>
+        <div class="form-row">
+          <label class="form-label">Mata Pelajaran*</label>
+          <select name="mata_pelajaran_id" class="select" required>
+            {% for m in data.daftar_mapel %}<option value="{{ m[0] }}">{{ m[1] }} — {{ m[2] }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="form-row">
+          <label class="form-label">Status Publikasi</label>
+          <select name="status_publikasi" class="select"><option value="aktif">Aktif</option><option value="draf">Draf</option></select>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-tambah-bank').hidden=true">Batal</button>
+        <button type="submit" class="btn btn-primary">Buat Bank Soal</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="modal-edit-bank" class="modal-backdrop" hidden role="dialog" aria-modal="true">
+  <div class="modal-box" style="max-width:520px">
+    <h3 class="modal-title">Edit Bank Soal</h3>
+    <form id="form-edit-bank" method="post" action="/cbtbanksoal/0/edit">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="grid-2" style="margin-top:12px">
+        <div class="form-row"><label class="form-label">Kode Bank*</label><input id="eb-kode" name="kode_bank" class="input mono" required></div>
+        <div class="form-row"><label class="form-label">Tingkat*</label><select id="eb-tingkat" name="tingkat" class="select"><option>X</option><option>XI</option><option>XII</option><option>Semua</option></select></div>
+        <div class="form-row" style="grid-column:1/-1"><label class="form-label">Judul Bank Soal*</label><input id="eb-judul" name="judul_bank" class="input" required></div>
+        <div class="form-row">
+          <label class="form-label">Mata Pelajaran*</label>
+          <select id="eb-mapel" name="mata_pelajaran_id" class="select" data-no-search="1" required>
+            {% for m in data.daftar_mapel %}<option value="{{ m[0] }}">{{ m[1] }} — {{ m[2] }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="form-row">
+          <label class="form-label">Status</label>
+          <select id="eb-st" name="status_publikasi" class="select"><option value="aktif">Aktif</option><option value="draf">Draf</option><option value="arsip">Arsip</option></select>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-edit-bank').hidden=true">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function bukaEditBank(btn) {
+  document.getElementById("form-edit-bank").action = "/cbtbanksoal/" + btn.dataset.id + "/edit";
+  document.getElementById("eb-kode").value = btn.dataset.kode;
+  document.getElementById("eb-judul").value = btn.dataset.judul;
+  document.getElementById("eb-mapel").value = btn.dataset.mapel;
+  document.getElementById("eb-tingkat").value = btn.dataset.tingkat;
+  document.getElementById("eb-st").value = btn.dataset.st;
+  document.getElementById("modal-edit-bank").hidden = false;
+}
+function syncBulkBank() {
+  var ids = [];
+  document.querySelectorAll(".chk-bank:checked").forEach(function (c) { ids.push(c.value); });
+  if (!ids.length) { window.CBTGaruda && window.CBTGaruda.showToast("Centang minimal satu bank soal.", true); return false; }
+  document.getElementById("bulk-bank-ids").value = ids.join(",");
+  return true;
+}
+</script>
+{% endif %}
+{% endblock %}

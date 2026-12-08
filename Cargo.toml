@@ -1,0 +1,39 @@
+[package]
+name = "cbt_garuda_rust"
+version = "1.0.0"
+edition = "2024"
+description = "CBT Garuda Rust — Sistem Ujian Berbasis Komputer performa tinggi (2.000+ siswa serentak) setara GarudaCBT + Sinkronisasi Benlutu Data Center"
+
+[dependencies]
+axum = { version = "0.8", features = ["multipart", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "fs"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["compression-gzip", "limit", "set-header", "fs"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "mysql", "chrono", "bigdecimal"] }
+moka = { version = "0.12", features = ["future"] }
+dashmap = "6"
+minijinja = { version = "2", features = ["builtins", "urlencode"] }
+rust-embed = "8"
+mime_guess = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+bcrypt = "0.17"
+rand = "0.9"
+hex = "0.4"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ammonia = "4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+quick-xml = "0.37"
+rust_xlsxwriter = "0.82"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+dotenvy = "0.15"
+urlencoding = "2"
+base64 = "0.22"
+
+[profile.release]
+opt-level = 2
+lto = false
+codegen-units = 1

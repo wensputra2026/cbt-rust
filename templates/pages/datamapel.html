@@ -1,0 +1,151 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Mata Pelajaran</h1>
+    <p class="page-desc">Kelola daftar mata pelajaran kurikulum, kelompok belajar, KKM, edit data, dan aksi massal.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/datamapel" class="btn btn-secondary">Reload</a>
+    <a href="/datamapel/ekspor" hx-boost="false" class="btn btn-primary">Ekspor Excel (.xlsx)</a>
+  </div>
+</div>
+
+{% if user.peran == "administrator" %}
+<div class="card">
+  <div class="card-head"><h2 class="card-title">+ Tambah Mata Pelajaran Baru</h2></div>
+  <div class="card-body">
+    <form method="post" action="/datamapel/tambah" class="form-grid-4">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div><label class="form-label">Kode Mapel</label><input name="kode_mapel" class="input mono" required placeholder="KIM"></div>
+      <div><label class="form-label">Nama Mata Pelajaran</label><input name="nama_mapel" class="input" required placeholder="Kimia"></div>
+      <div><label class="form-label">Kelompok</label><input name="kelompok" class="input" value="Matpel Wajib"></div>
+      <div><label class="form-label">KKM</label><input name="kkm" type="number" class="input tabular" value="75" min="0" max="100"></div>
+      <button type="submit" class="btn btn-primary">Simpan</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <form method="get" action="/datamapel" class="filter-bar">
+    <div class="filter-item grow"><label class="form-label">Cari Mata Pelajaran</label><input name="q" type="search" class="input" value="{{ data.cari }}" placeholder="Kode, nama mapel, atau kelompok..."></div>
+    <div class="filter-item">
+      <label class="form-label">Kelompok</label>
+      <select name="kelompok" class="select">
+        <option value="">Semua Kelompok</option>
+        {% for kl in data.daftar_kelompok %}
+        <option value="{{ kl[0] }}" {% if data.kelompok == kl[0] %}selected{% endif %}>{{ kl[0] }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Terapkan</button>
+  </form>
+
+  {% if user.peran == "administrator" %}
+  <form id="form-bulk-mapel" method="post" action="/datamapel/aksi-massal" style="padding:10px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-wrap:wrap" onsubmit="return syncBulkMapel()">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" id="bulk-mapel-ids" name="ids" value="">
+    <span class="text-muted" style="font-weight:600">Aksi Massal:</span>
+    <select name="aksi" class="select" data-no-search="1" style="width:200px">
+      <option value="nonaktifkan">Nonaktifkan Terpilih</option>
+      <option value="aktifkan">Aktifkan Terpilih</option>
+    </select>
+    <button type="submit" class="btn btn-secondary">Jalankan</button>
+  </form>
+  {% endif %}
+
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          {% if user.peran == "administrator" %}<th style="width:40px"><input type="checkbox" onchange="document.querySelectorAll('.chk-mapel').forEach(function(c){c.checked=this.checked;}.bind(this))"></th>{% endif %}
+          <th style="width:52px">No.</th>
+          <th>Kode</th>
+          <th>Nama Mata Pelajaran</th>
+          <th>Kelompok</th>
+          <th class="text-right">KKM</th>
+          <th>Status</th>
+          {% if user.peran == "administrator" %}<th class="text-right">Aksi</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in data.daftar %}
+        <tr>
+          {% if user.peran == "administrator" %}<td><input type="checkbox" class="chk-mapel" value="{{ m[0] }}"></td>{% endif %}
+          <td class="tabular text-muted">{{ loop.index }}</td>
+          <td class="mono"><strong>{{ m[1] }}</strong></td>
+          <td><strong>{{ m[2] }}</strong></td>
+          <td>{{ m[3] }}</td>
+          <td class="text-right tabular">{{ m[4] }}</td>
+          <td>{% if m[5] == 1 %}<span class="badge badge-ok">Aktif</span>{% else %}<span class="badge badge-muted">Nonaktif</span>{% endif %}</td>
+          {% if user.peran == "administrator" %}
+          <td class="text-right" style="white-space:nowrap">
+            <button type="button" class="btn btn-secondary btn-sm"
+              data-id="{{ m[0] }}" data-kode="{{ m[1] }}" data-nama="{{ m[2] }}" data-kel="{{ m[3] }}" data-kkm="{{ m[4] }}" data-st="{{ m[5] }}"
+              onclick="bukaEditMapel(this)">Edit</button>
+            {% if m[5] == 1 %}
+            <form method="post" action="/datamapel/{{ m[0] }}/hapus" style="display:inline" data-konfirmasi="Nonaktifkan mata pelajaran {{ m[2] }}?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-danger-outline btn-sm">Nonaktifkan</button>
+            </form>
+            {% else %}
+            <form method="post" action="/datamapel/{{ m[0] }}/aktifkan" style="display:inline">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-primary btn-sm">Aktifkan</button>
+            </form>
+            {% endif %}
+          </td>
+          {% endif %}
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="text-muted">Belum ada mata pelajaran.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if user.peran == "administrator" %}
+<div id="modal-edit-mapel" class="modal-backdrop" hidden role="dialog" aria-modal="true">
+  <div class="modal-box" style="max-width:480px">
+    <h3 class="modal-title">Edit Mata Pelajaran</h3>
+    <form id="form-edit-mapel" method="post" action="/datamapel/0/edit">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="grid-2" style="margin-top:12px">
+        <div class="form-row"><label class="form-label">Kode Mapel*</label><input id="em-kode" name="kode_mapel" class="input mono" required></div>
+        <div class="form-row"><label class="form-label">KKM</label><input id="em-kkm" name="kkm" type="number" class="input tabular" min="0" max="100"></div>
+        <div class="form-row" style="grid-column:1/-1"><label class="form-label">Nama Mata Pelajaran*</label><input id="em-nama" name="nama_mapel" class="input" required></div>
+        <div class="form-row"><label class="form-label">Kelompok</label><input id="em-kel" name="kelompok" class="input"></div>
+        <div class="form-row">
+          <label class="form-label">Status</label>
+          <select id="em-st" name="status_aktif" class="select" data-no-search="1"><option value="1">Aktif</option><option value="0">Nonaktif</option></select>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-edit-mapel').hidden=true">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function bukaEditMapel(btn) {
+  document.getElementById("form-edit-mapel").action = "/datamapel/" + btn.dataset.id + "/edit";
+  document.getElementById("em-kode").value = btn.dataset.kode;
+  document.getElementById("em-nama").value = btn.dataset.nama;
+  document.getElementById("em-kel").value = btn.dataset.kel;
+  document.getElementById("em-kkm").value = btn.dataset.kkm;
+  document.getElementById("em-st").value = btn.dataset.st;
+  document.getElementById("modal-edit-mapel").hidden = false;
+}
+function syncBulkMapel() {
+  var ids = [];
+  document.querySelectorAll(".chk-mapel:checked").forEach(function (c) { ids.push(c.value); });
+  if (!ids.length) { window.CBTGaruda && window.CBTGaruda.showToast("Centang minimal satu mata pelajaran.", true); return false; }
+  document.getElementById("bulk-mapel-ids").value = ids.join(",");
+  return true;
+}
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,99 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Alokasi Waktu Ujian</h1>
+    <p class="page-desc">Atur urutan tanggal dan jam ke- pelaksanaan setiap jadwal ujian agar aktif berurutan.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/cbtalokasi" class="btn btn-secondary">Reload</a>
+  </div>
+</div>
+
+<div class="alert alert-info" style="font-size:0.83rem;line-height:1.6">
+  <strong>Catatan:</strong>
+  <ol style="margin:4px 0 0;padding-left:18px">
+    <li>Mengatur urutan aktif jadwal ujian sesuai urutan <strong>Jam ke-</strong> pada tanggal pelaksanaan.</li>
+    <li>Jika <strong>Jam ke-</strong> diatur ke <strong>0</strong> atau <strong>1</strong>, seluruh jadwal aktif dapat langsung dikerjakan siswa.</li>
+  </ol>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2 class="card-title">+ Tambah Alokasi Waktu</h2></div>
+  <div class="card-body">
+    <form method="post" action="/cbtalokasi" class="form-grid-4">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div><label class="form-label">Jadwal Ujian</label><select name="jadwal_ujian_id" class="select">{% for j in data.jadwal %}<option value="{{ j[0] }}">{{ j[1] }} — {{ j[2] }}</option>{% endfor %}</select></div>
+      <div><label class="form-label">Tanggal</label><input name="tanggal_pelaksanaan" type="date" class="input" required></div>
+      <div><label class="form-label">Jam Ke</label><input name="jam_ke" type="number" class="input tabular" value="1" min="0" max="10"></div>
+      <div><label class="form-label">Keterangan</label><input name="keterangan" class="input" placeholder="Opsional"></div>
+      <button type="submit" class="btn btn-primary">Simpan</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" action="/cbtalokasi" class="filter-bar">
+    <div class="filter-item grow">
+      <label class="form-label">Filter Jenis Ujian</label>
+      <select name="jenis" class="select">
+        <option value="0">Semua Jenis Ujian</option>
+        {% for j in data.jenis %}<option value="{{ j[0] }}" {% if j[0] == data.jenis_id %}selected{% endif %}>{{ j[1] }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Terapkan</button>
+  </form>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th style="width:48px">No.</th><th data-priority="primary">Kode &amp; Judul Ujian</th><th data-priority="summary">Tanggal</th><th data-priority="status">Jam Ke</th><th data-priority="secondary">Keterangan</th><th data-priority="secondary" class="text-right">Aksi</th></tr></thead>
+      <tbody>
+        {% for a in data.daftar %}
+        <tr>
+          <td class="text-muted tabular">{{ loop.index }}</td>
+          <td><strong>{{ a[2] }}</strong><div class="mono text-muted">{{ a[1] }}</div></td>
+          <td class="tabular">{{ a[3] }}</td>
+          <td class="tabular"><span class="badge badge-info">Jam ke-{{ a[4] }}</span></td>
+          <td>{{ a[5] | default('—') }}</td>
+          <td class="text-right" style="white-space:nowrap">
+            <button type="button" class="btn btn-secondary btn-sm" data-id="{{ a[0] }}" data-tgl="{{ a[6] }}" data-jam="{{ a[4] }}" data-ket="{{ a[5] }}" onclick="bukaEditAlokasi(this)">Edit</button>
+            <form method="post" action="/cbtalokasi/{{ a[0] }}/hapus" style="display:inline" data-konfirmasi="Hapus alokasi waktu ini?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-danger-outline btn-sm">Hapus</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="text-muted">Belum ada alokasi waktu.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div id="modal-edit-alokasi" class="modal-backdrop" hidden role="dialog" aria-modal="true">
+  <div class="modal-box" style="max-width:440px">
+    <h3 class="modal-title">Edit Alokasi Waktu</h3>
+    <form id="form-edit-alokasi" method="post" action="/cbtalokasi/0/edit">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div style="margin-top:12px">
+        <div class="form-row"><label class="form-label">Tanggal Pelaksanaan*</label><input id="eal-tgl" name="tanggal_pelaksanaan" type="date" class="input" required></div>
+        <div class="form-row"><label class="form-label">Jam Ke*</label><input id="eal-jam" name="jam_ke" type="number" class="input tabular" min="0" max="10" required></div>
+        <div class="form-row"><label class="form-label">Keterangan</label><input id="eal-ket" name="keterangan" class="input"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-edit-alokasi').hidden=true">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function bukaEditAlokasi(btn) {
+  document.getElementById("form-edit-alokasi").action = "/cbtalokasi/" + btn.dataset.id + "/edit";
+  document.getElementById("eal-tgl").value = btn.dataset.tgl;
+  document.getElementById("eal-jam").value = btn.dataset.jam;
+  document.getElementById("eal-ket").value = btn.dataset.ket;
+  document.getElementById("modal-edit-alokasi").hidden = false;
+}
+</script>
+{% endblock %}

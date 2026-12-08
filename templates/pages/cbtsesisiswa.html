@@ -1,0 +1,85 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Atur Ruang &amp; Sesi Siswa</h1>
+    <p class="page-desc">Petakan ruang ujian dan sesi waktu secara massal per kelas maupun secara individual per siswa.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/cbtsesisiswa?kelas={{ data.kelas_id }}" class="btn btn-secondary">Reload</a>
+    <form method="post" action="/cbtsesisiswa/reset" style="display:inline" data-konfirmasi="Reset pemetaan ruang & sesi untuk kelas terpilih?">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="kelas_id" value="{{ data.kelas_id }}">
+      <button type="submit" class="btn btn-danger-outline">Reset Pemetaan</button>
+    </form>
+  </div>
+</div>
+
+<div class="alert alert-info" style="font-size:0.83rem">
+  <strong>Penting:</strong> Atur <strong>Ruang</strong> dan <strong>Sesi</strong> sebelum menyusun <strong>Alokasi Waktu</strong> dan <strong>Pengawas Ruang</strong>.
+</div>
+
+<div class="card">
+  <div class="card-head"><h2 class="card-title">Gabungkan Seluruh Siswa per Kelas ke Ruang &amp; Sesi</h2></div>
+  <div class="card-body">
+    <form method="post" action="/cbtsesisiswa" class="form-grid-3">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div><label class="form-label">Kelas</label><select name="kelas_id" class="select">{% for k in data.kelas %}<option value="{{ k[0] }}" {% if k[0] == data.kelas_id %}selected{% endif %}>{{ k[1] }}</option>{% endfor %}</select></div>
+      <div><label class="form-label">Ruang Ujian</label><select name="ruang_ujian_id" class="select">{% for r in data.ruang %}<option value="{{ r[0] }}">{{ r[1] }}</option>{% endfor %}</select></div>
+      <div><label class="form-label">Sesi Waktu</label><select name="sesi_waktu_id" class="select">{% for s in data.sesi %}<option value="{{ s[0] }}">{{ s[1] }}</option>{% endfor %}</select></div>
+      <button type="submit" class="btn btn-primary">Terapkan Massal</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" action="/cbtsesisiswa" class="filter-bar">
+    <div class="filter-item grow">
+      <label class="form-label">Filter Kelas (Untuk Edit per Siswa)</label>
+      <select name="kelas" class="select">
+        <option value="0" {% if data.kelas_id == 0 %}selected{% endif %}>Semua Kelas Aktif</option>
+        {% for k in data.kelas %}<option value="{{ k[0] }}" {% if k[0] == data.kelas_id %}selected{% endif %}>{{ k[1] }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Tampilkan</button>
+  </form>
+
+  <form method="post" action="/cbtsesisiswa/simpan-per-siswa">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="kelas_back" value="{{ data.kelas_id }}">
+    <div style="padding:10px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <span class="text-muted">Menampilkan <strong>{{ data.daftar | length }}</strong> siswa — ubah ruang/sesi langsung pada baris lalu klik <strong>Simpan Per Siswa</strong>.</span>
+      <button type="submit" class="btn btn-primary btn-sm">Simpan Perubahan Per Siswa</button>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th style="width:48px">No.</th><th>Nama Siswa</th><th>Kelas</th><th>No. Peserta</th><th>Ruang Ujian</th><th>Sesi Waktu</th></tr></thead>
+        <tbody>
+          {% for d in data.daftar %}
+          <tr>
+            <td class="text-muted tabular">{{ loop.index }}</td>
+            <td><strong>{{ d[1] }}</strong></td>
+            <td><span class="badge badge-info">{{ d[2] }}</span></td>
+            <td class="mono">{{ d[3] }}</td>
+            <td>
+              <select name="ruang_{{ d[0] }}" class="select" data-no-search="1" style="height:32px;font-size:0.8rem;min-width:140px">
+                <option value="0">-- Belum diatur --</option>
+                {% for r in data.ruang %}<option value="{{ r[0] }}" {% if r[0] == d[6] %}selected{% endif %}>{{ r[1] }}</option>{% endfor %}
+              </select>
+            </td>
+            <td>
+              <select name="sesi_{{ d[0] }}" class="select" data-no-search="1" style="height:32px;font-size:0.8rem;min-width:140px">
+                <option value="0">-- Belum diatur --</option>
+                {% for s in data.sesi %}<option value="{{ s[0] }}" {% if s[0] == d[7] %}selected{% endif %}>{{ s[1] }}</option>{% endfor %}
+              </select>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="text-muted">Belum ada siswa pada filter ini.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </form>
+</div>
+{% endblock %}

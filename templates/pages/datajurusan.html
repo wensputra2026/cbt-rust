@@ -1,0 +1,114 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Data Jurusan / Peminatan</h1>
+    <p class="page-desc">Kelola daftar jurusan, program keahlian, atau peminatan kurikulum sekolah.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/datajurusan" class="btn btn-secondary">Reload</a>
+  </div>
+</div>
+
+<div class="alert alert-info">Abaikan halaman ini apabila satuan pendidikan tidak menggunakan peminatan jurusan (mis. jenjang SD/MI atau SMP/MTs).</div>
+
+{% if user.peran == "administrator" %}
+<div class="card">
+  <div class="card-head"><h2 class="card-title">+ Tambah Jurusan Baru</h2></div>
+  <div class="card-body">
+    <form method="post" action="/datajurusan/tambah" class="form-grid-3">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div><label class="form-label">Kode Jurusan*</label><input name="kode_jurusan" class="input mono" required placeholder="KM"></div>
+      <div><label class="form-label">Nama Jurusan*</label><input name="nama_jurusan" class="input" required placeholder="Kurikulum Merdeka"></div>
+      <div><label class="form-label">Keterangan / Mapel Peminatan</label><input name="keterangan" class="input" placeholder="Opsional"></div>
+      <button type="submit" class="btn btn-primary">Simpan</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  {% if user.peran == "administrator" %}
+  <form method="post" action="/datajurusan/hapus-massal" style="padding:10px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px" onsubmit="return syncBulkJurusan()">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="aksi" value="hapus">
+    <input type="hidden" id="bulk-jur-ids" name="ids" value="">
+    <button type="submit" class="btn btn-danger-outline btn-sm">Hapus Jurusan Terpilih</button>
+  </form>
+  {% endif %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          {% if user.peran == "administrator" %}<th style="width:40px"><input type="checkbox" onchange="document.querySelectorAll('.chk-jur').forEach(function(c){c.checked=this.checked;}.bind(this))"></th>{% endif %}
+          <th style="width:52px">No.</th>
+          <th>Kode</th>
+          <th>Nama Jurusan</th>
+          <th>Keterangan / Peminatan</th>
+          {% if user.peran == "administrator" %}<th class="text-right">Aksi</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for j in data.daftar %}
+        <tr>
+          {% if user.peran == "administrator" %}<td><input type="checkbox" class="chk-jur" value="{{ j[0] }}"></td>{% endif %}
+          <td class="tabular text-muted">{{ loop.index }}</td>
+          <td class="mono"><strong>{{ j[1] }}</strong></td>
+          <td><strong>{{ j[2] }}</strong></td>
+          <td>{{ j[3] | default('—') }}</td>
+          {% if user.peran == "administrator" %}
+          <td class="text-right" style="white-space:nowrap">
+            <button type="button" class="btn btn-secondary btn-sm"
+              data-id="{{ j[0] }}" data-kode="{{ j[1] }}" data-nama="{{ j[2] }}" data-ket="{{ j[3] }}"
+              onclick="bukaEditJurusan(this)">Edit</button>
+            <form method="post" action="/datajurusan/{{ j[0] }}/hapus" style="display:inline" data-konfirmasi="Hapus jurusan {{ j[2] }}?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-danger-outline btn-sm">Hapus</button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="text-muted">Belum ada jurusan.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if user.peran == "administrator" %}
+<div id="modal-edit-jurusan" class="modal-backdrop" hidden role="dialog" aria-modal="true">
+  <div class="modal-box" style="max-width:460px">
+    <h3 class="modal-title">Edit Jurusan</h3>
+    <form id="form-edit-jurusan" method="post" action="/datajurusan/0/edit">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div style="margin-top:12px">
+        <div class="form-row"><label class="form-label">Kode Jurusan*</label><input id="ej-kode" name="kode_jurusan" class="input mono" required></div>
+        <div class="form-row"><label class="form-label">Nama Jurusan*</label><input id="ej-nama" name="nama_jurusan" class="input" required></div>
+        <div class="form-row"><label class="form-label">Keterangan / Peminatan</label><input id="ej-ket" name="keterangan" class="input"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-edit-jurusan').hidden=true">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function bukaEditJurusan(btn) {
+  document.getElementById("form-edit-jurusan").action = "/datajurusan/" + btn.dataset.id + "/edit";
+  document.getElementById("ej-kode").value = btn.dataset.kode;
+  document.getElementById("ej-nama").value = btn.dataset.nama;
+  document.getElementById("ej-ket").value = btn.dataset.ket;
+  document.getElementById("modal-edit-jurusan").hidden = false;
+}
+function syncBulkJurusan() {
+  var ids = [];
+  document.querySelectorAll(".chk-jur:checked").forEach(function (c) { ids.push(c.value); });
+  if (!ids.length) { window.CBTGaruda && window.CBTGaruda.showToast("Centang minimal satu jurusan.", true); return false; }
+  document.getElementById("bulk-jur-ids").value = ids.join(",");
+  return true;
+}
+</script>
+{% endif %}
+{% endblock %}

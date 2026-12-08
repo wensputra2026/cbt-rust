@@ -1,0 +1,115 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Status &amp; Pengawasan Siswa</h1>
+    <p class="page-desc">Pantau status pengerjaan peserta, buka blokir anti-cheat, reset sesi, atau selesaikan ujian secara satuan maupun massal.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/cbtstatus?jadwal={{ data.jadwal_id }}&kelas={{ data.kelas_id }}&status={{ data.status_filter }}" class="btn btn-secondary">Muat Ulang</a>
+  </div>
+</div>
+
+<div class="kpi-grid" style="margin-bottom:16px">
+  <div class="kpi-card"><div class="kpi-label">Total Peserta</div><div class="kpi-value">{{ data.total_peserta }}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Sedang Mengerjakan</div><div class="kpi-value" style="color:var(--warn)">{{ data.jml_mengerjakan }}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Selesai</div><div class="kpi-value" style="color:var(--primary)">{{ data.jml_selesai }}</div></div>
+  <div class="kpi-card"><div class="kpi-label">Diblokir Anti-Cheat</div><div class="kpi-value" style="color:var(--danger)">{{ data.jml_diblokir }}</div></div>
+</div>
+
+<div class="card">
+  <form method="get" action="/cbtstatus" class="filter-bar">
+    <div class="filter-item grow">
+      <label class="form-label">Pilih Jadwal Ujian</label>
+      <select name="jadwal" class="select">{% for j in data.jadwal_list %}<option value="{{ j[0] }}" {% if j[0] == data.jadwal_id %}selected{% endif %}>{{ j[1] }} — {{ j[2] }}</option>{% endfor %}</select>
+    </div>
+    <div class="filter-item">
+      <label class="form-label">Kelas</label>
+      <select name="kelas" class="select">
+        <option value="0">Semua Kelas</option>
+        {% for k in data.kelas_list %}<option value="{{ k[0] }}" {% if k[0] == data.kelas_id %}selected{% endif %}>{{ k[1] }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="filter-item">
+      <label class="form-label">Status</label>
+      <select name="status" class="select" data-no-search="1">
+        <option value="">Semua Status</option>
+        <option value="belum_mulai" {% if data.status_filter == 'belum_mulai' %}selected{% endif %}>Belum Mulai</option>
+        <option value="sedang_mengerjakan" {% if data.status_filter == 'sedang_mengerjakan' %}selected{% endif %}>Mengerjakan</option>
+        <option value="selesai" {% if data.status_filter == 'selesai' %}selected{% endif %}>Selesai</option>
+        <option value="diblokir" {% if data.status_filter == 'diblokir' %}selected{% endif %}>Diblokir</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Tampilkan</button>
+  </form>
+
+  <!-- Aksi Massal Peserta Terpilih -->
+  <form id="form-status-massal" method="post" action="/cbtstatus/aksi-massal" style="padding:10px 16px;border-bottom:1px solid var(--border);display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:var(--bg-subtle)">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="jadwal" value="{{ data.jadwal_id }}">
+    <input type="hidden" id="status-massal-ids" name="ids" value="">
+    <input type="hidden" id="status-massal-aksi" name="aksi" value="">
+    <span class="text-muted" style="font-size:0.8rem">Aksi massal peserta terpilih:</span>
+    <button type="button" class="btn btn-secondary btn-sm" onclick="kirimStatusMassal('buka','Buka blokir semua peserta terpilih?')">Buka Blokir</button>
+    <button type="button" class="btn btn-secondary btn-sm" onclick="kirimStatusMassal('selesai','Paksa selesai & nilai semua peserta terpilih?')">Paksa Selesai</button>
+    <button type="button" class="btn btn-danger-outline btn-sm" onclick="kirimStatusMassal('reset','Reset seluruh jawaban peserta terpilih?')">Reset Ulang</button>
+  </form>
+
+  <div class="table-wrap"><table class="table">
+    <thead>
+      <tr>
+        <th style="width:36px"><input type="checkbox" id="chk-all-status" onchange="document.querySelectorAll('.chk-status-row').forEach(c=>c.checked=this.checked)"></th>
+        <th>No.</th>
+        <th data-priority="primary">Nama Siswa</th>
+        <th data-priority="summary">Kelas</th>
+        <th data-priority="status">Status</th>
+        <th data-priority="secondary">Mulai</th>
+        <th class="text-right" data-priority="secondary">Pelanggaran</th>
+        <th class="text-right" data-priority="summary">Nilai</th>
+        <th class="text-right" data-priority="actions">Tindakan</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in data.peserta %}
+      <tr>
+        <td><input type="checkbox" class="chk-status-row" value="{{ p[0] }}"></td>
+        <td class="text-muted">{{ loop.index }}</td>
+        <td><strong>{{ p[1] }}</strong><div class="text-muted mono">{{ p[2] }}</div></td>
+        <td><span class="badge badge-info">{{ p[3] }}</span></td>
+        <td>
+          {% if p[4] == "selesai" %}<span class="badge badge-ok">Selesai</span>
+          {% elif p[4] == "sedang_mengerjakan" %}<span class="badge badge-warn">Mengerjakan</span>
+          {% elif p[4] == "diblokir" %}<span class="badge badge-err">Diblokir</span>
+          {% else %}<span class="badge badge-muted">Belum Mulai</span>{% endif %}
+        </td>
+        <td class="tabular text-muted">{{ p[7] }}</td>
+        <td class="text-right tabular">{{ p[5] }}</td>
+        <td class="text-right tabular"><strong>{{ p[6] | round(2) }}</strong></td>
+        <td class="text-right" style="white-space:nowrap">
+          {% if p[4] == "diblokir" %}
+          <form method="post" action="/cbtstatus/{{ p[0] }}/buka" style="display:inline"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary btn-sm">Buka Blokir</button></form>
+          {% endif %}
+          {% if p[4] == "sedang_mengerjakan" %}
+          <form method="post" action="/cbtstatus/{{ p[0] }}/selesai" style="display:inline" data-konfirmasi="Selesaikan ujian {{ p[1] }} sekarang?"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-secondary btn-sm">Selesaikan</button></form>
+          {% endif %}
+          <form method="post" action="/cbtstatus/{{ p[0] }}/reset" style="display:inline" data-konfirmasi="Reset seluruh jawaban {{ p[1] }}?"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-danger-outline btn-sm">Reset</button></form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9" class="text-muted">Belum ada peserta pada filter ini.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+<script>
+function kirimStatusMassal(aksi, pesan) {
+  var ids = Array.from(document.querySelectorAll('.chk-status-row:checked')).map(function (c) { return c.value; });
+  if (!ids.length) { alert('Pilih minimal satu peserta terlebih dahulu.'); return; }
+  if (!confirm(pesan + ' (' + ids.length + ' peserta)')) return;
+  document.getElementById('status-massal-ids').value = ids.join(',');
+  document.getElementById('status-massal-aksi').value = aksi;
+  document.getElementById('form-status-massal').submit();
+}
+</script>
+{% endblock %}

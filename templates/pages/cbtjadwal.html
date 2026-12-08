@@ -1,0 +1,227 @@
+{% extends "layouts/base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Jadwal Ujian CBT</h1>
+    <p class="page-desc">Kelola jadwal pelaksanaan ujian, pengaturan acak soal/opsi, batas anti-cheat, dan pendaftaran peserta massal.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/cbtjadwal?mode={{ data.mode_tampil }}" class="btn btn-secondary">Reload</a>
+    <a href="/cbtjadwal?mode=table&q={{ data.cari }}&status={{ data.status }}&jenis={{ data.jenis_id }}" class="btn {% if data.mode_tampil == 'table' %}btn-primary{% else %}btn-secondary{% endif %}">Tabel</a>
+    <a href="/cbtjadwal?mode=grid&q={{ data.cari }}&status={{ data.status }}&jenis={{ data.jenis_id }}" class="btn {% if data.mode_tampil == 'grid' %}btn-primary{% else %}btn-secondary{% endif %}">Kartu</a>
+    <button type="button" class="btn btn-primary" onclick="document.getElementById('modal-tambah-jadwal').hidden=false">+ Tambah Jadwal</button>
+  </div>
+</div>
+
+<div class="alert alert-info" style="font-size:0.82rem;display:flex;flex-wrap:wrap;gap:14px;align-items:center">
+  <strong>Status Jadwal:</strong>
+  <span><span class="badge badge-muted">Draf</span> Belum aktif</span>
+  <span><span class="badge badge-warn">Terjadwal</span> Menunggu mulai</span>
+  <span><span class="badge badge-ok">Berlangsung</span> Sedang aktif dikerjakan</span>
+  <span><span class="badge badge-info">Selesai</span> Ujian selesai</span>
+</div>
+
+<div class="card">
+  <form method="get" action="/cbtjadwal" class="filter-bar">
+    <input type="hidden" name="mode" value="{{ data.mode_tampil }}">
+    <div class="filter-item grow"><label class="form-label">Cari Jadwal</label><input name="q" type="search" class="input" value="{{ data.cari }}" placeholder="Kode ujian, judul, atau mapel..."></div>
+    <div class="filter-item">
+      <label class="form-label">Jenis Ujian</label>
+      <select name="jenis" class="select">
+        <option value="0">Semua Jenis</option>
+        {% for j in data.jenis %}<option value="{{ j[0] }}" {% if j[0] == data.jenis_id %}selected{% endif %}>{{ j[1] }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="filter-item">
+      <label class="form-label">Status</label>
+      <select name="status" class="select" data-no-search="1">
+        <option value="">Semua Status</option>
+        <option value="berlangsung" {% if data.status == 'berlangsung' %}selected{% endif %}>Berlangsung</option>
+        <option value="terjadwal" {% if data.status == 'terjadwal' %}selected{% endif %}>Terjadwal</option>
+        <option value="selesai" {% if data.status == 'selesai' %}selected{% endif %}>Selesai</option>
+        <option value="draf" {% if data.status == 'draf' %}selected{% endif %}>Draf</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Terapkan</button>
+  </form>
+
+  {% if data.mode_tampil == "table" %}
+  <form method="post" action="/cbtjadwal/hapus-massal" style="padding:10px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px" onsubmit="return syncBulkJadwal()">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" id="bulk-jadwal-ids" name="ids" value="">
+    <button type="submit" class="btn btn-danger-outline btn-sm">Hapus Jadwal Terpilih</button>
+    <span class="text-muted" style="margin-left:auto">Total <strong>{{ data.daftar | length }}</strong> jadwal</span>
+  </form>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th style="width:40px"><input type="checkbox" onchange="document.querySelectorAll('.chk-jadwal').forEach(function(c){c.checked=this.checked;}.bind(this))"></th>
+          <th data-priority="primary">Kode &amp; Judul Ujian</th>
+          <th data-priority="secondary">Mapel</th>
+          <th data-priority="secondary">Mulai &amp; Durasi</th>
+          <th data-priority="summary">Token</th>
+          <th data-priority="summary" class="text-right">Peserta</th>
+          <th data-priority="status">Status</th>
+          <th data-priority="secondary" class="text-right">Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for j in data.daftar %}
+        <tr>
+          <td><input type="checkbox" class="chk-jadwal" value="{{ j[0] }}"></td>
+          <td><strong>{{ j[2] }}</strong><div class="mono text-muted">{{ j[1] }}</div></td>
+          <td>{{ j[3] }}</td>
+          <td class="tabular">{{ j[6] }}<div class="text-muted">{{ j[4] }} menit</div></td>
+          <td class="mono"><strong>{{ j[5] }}</strong></td>
+          <td class="text-right tabular"><strong>{{ j[8] }}</strong></td>
+          <td>
+            <span class="badge {% if j[7] == 'berlangsung' %}badge-ok{% elif j[7] == 'selesai' %}badge-info{% elif j[7] == 'terjadwal' %}badge-warn{% else %}badge-muted{% endif %}">{{ j[7] }}</span>
+          </td>
+          <td class="text-right" style="white-space:nowrap">
+            <a href="/cbtstatus?jadwal={{ j[0] }}" class="btn btn-secondary btn-sm">Pantau</a>
+            <button type="button" class="btn btn-secondary btn-sm"
+              data-id="{{ j[0] }}" data-kode="{{ j[1] }}" data-judul="{{ j[2] }}" data-durasi="{{ j[4] }}"
+              data-token="{{ j[5] }}" data-st="{{ j[7] }}" data-bank="{{ j[9] }}" data-jenis="{{ j[10] }}"
+              data-mulai="{{ j[11] }}" data-selesai="{{ j[12] }}" data-acak-s="{{ j[13] }}" data-acak-o="{{ j[14] }}"
+              data-nilai="{{ j[15] }}" data-maks="{{ j[16] }}"
+              onclick="bukaEditJadwal(this)">Edit</button>
+            <form method="post" action="/cbtjadwal/{{ j[0] }}/hapus" style="display:inline" data-konfirmasi="Hapus jadwal ujian {{ j[2] }}?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-danger-outline btn-sm">Hapus</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="text-muted">Belum ada jadwal ujian pada filter ini.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body">
+    <div class="grid-3">
+      {% for j in data.daftar %}
+      <div class="card" style="margin-bottom:0;border-top:3px solid {% if j[7] == 'berlangsung' %}var(--success){% elif j[7] == 'selesai' %}var(--accent){% else %}var(--warning){% endif %}">
+        <div class="card-body">
+          <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px">
+            <span class="mono" style="font-weight:700;color:var(--primary)">{{ j[1] }}</span>
+            <span class="badge {% if j[7] == 'berlangsung' %}badge-ok{% elif j[7] == 'selesai' %}badge-info{% else %}badge-warn{% endif %}">{{ j[7] }}</span>
+          </div>
+          <h3 style="margin:0 0 4px;font-size:0.95rem">{{ j[2] }}</h3>
+          <div class="text-muted" style="margin-bottom:10px">{{ j[3] }} &middot; {{ j[6] }} ({{ j[4] }} mnt)</div>
+          <div style="display:flex;gap:8px;margin-bottom:12px">
+            <span class="badge badge-info">Token: {{ j[5] }}</span>
+            <span class="badge badge-muted">{{ j[8] }} peserta</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <a href="/cbtstatus?jadwal={{ j[0] }}" class="btn btn-primary btn-sm">Pantau</a>
+            <button type="button" class="btn btn-secondary btn-sm"
+              data-id="{{ j[0] }}" data-kode="{{ j[1] }}" data-judul="{{ j[2] }}" data-durasi="{{ j[4] }}"
+              data-token="{{ j[5] }}" data-st="{{ j[7] }}" data-bank="{{ j[9] }}" data-jenis="{{ j[10] }}"
+              data-mulai="{{ j[11] }}" data-selesai="{{ j[12] }}" data-acak-s="{{ j[13] }}" data-acak-o="{{ j[14] }}"
+              data-nilai="{{ j[15] }}" data-maks="{{ j[16] }}"
+              onclick="bukaEditJadwal(this)">Edit</button>
+          </div>
+        </div>
+      </div>
+      {% else %}
+      <div class="text-muted">Belum ada jadwal ujian.</div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<!-- Modal Tambah Jadwal -->
+<div id="modal-tambah-jadwal" class="modal-backdrop" hidden role="dialog" aria-modal="true">
+  <div class="modal-box" style="max-width:640px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+      <h3 class="modal-title" style="margin:0">+ Buat Jadwal Ujian Baru</h3>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('modal-tambah-jadwal').hidden=true">&times;</button>
+    </div>
+    <form method="post" action="/cbtjadwal">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="grid-2" style="margin-bottom:12px">
+        <div class="form-row"><label class="form-label">Kode Ujian*</label><input name="kode_ujian" class="input mono" required placeholder="PAS-KIM-2026"></div>
+        <div class="form-row"><label class="form-label">Judul Ujian*</label><input name="judul_ujian" class="input" required placeholder="PAS Kimia Ganjil"></div>
+        <div class="form-row"><label class="form-label">Bank Soal*</label><select name="bank_soal_id" class="select" required>{% for b in data.bank %}<option value="{{ b[0] }}">{{ b[1] }} — {{ b[2] }}</option>{% endfor %}</select></div>
+        <div class="form-row"><label class="form-label">Jenis Ujian</label><select name="jenis_ujian_id" class="select">{% for j in data.jenis %}<option value="{{ j[0] }}">{{ j[1] }}</option>{% endfor %}</select></div>
+        <div class="form-row"><label class="form-label">Durasi (Menit)*</label><input name="durasi_menit" type="number" class="input tabular" value="90" min="10" max="300" required></div>
+        <div class="form-row"><label class="form-label">Token (Kosong = Global)</label><input name="token_ujian" class="input mono" placeholder="Otomatis Token Global"></div>
+        <div class="form-row"><label class="form-label">Waktu Mulai*</label><input name="waktu_mulai" type="datetime-local" class="input" value="2026-12-08T07:30" required></div>
+        <div class="form-row"><label class="form-label">Waktu Selesai*</label><input name="waktu_selesai" type="datetime-local" class="input" value="2026-12-31T23:59" required></div>
+        <div class="form-row" style="grid-column:1/-1">
+          <label class="form-label">Target Peserta Otomatis</label>
+          <select name="kelas_id" class="select"><option value="0">Semua Siswa Aktif Tahun Pelajaran Berjalan</option>{% for k in data.kelas %}<option value="{{ k[0] }}">{{ k[1] }}</option>{% endfor %}</select>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-tambah-jadwal').hidden=true">Batal</button>
+        <button type="submit" class="btn btn-primary">Terbitkan Jadwal</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Edit Jadwal -->
+<div id="modal-edit-jadwal" class="modal-backdrop" hidden role="dialog" aria-modal="true">
+  <div class="modal-box" style="max-width:640px">
+    <h3 class="modal-title">Edit Jadwal Ujian</h3>
+    <form id="form-edit-jadwal" method="post" action="/cbtjadwal/0/edit">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="grid-2" style="margin-top:12px">
+        <div class="form-row"><label class="form-label">Kode Ujian*</label><input id="ejw-kode" name="kode_ujian" class="input mono" required></div>
+        <div class="form-row"><label class="form-label">Judul Ujian*</label><input id="ejw-judul" name="judul_ujian" class="input" required></div>
+        <div class="form-row"><label class="form-label">Bank Soal*</label><select id="ejw-bank" name="bank_soal_id" class="select" data-no-search="1" required>{% for b in data.bank %}<option value="{{ b[0] }}">{{ b[1] }} — {{ b[2] }}</option>{% endfor %}</select></div>
+        <div class="form-row"><label class="form-label">Jenis Ujian</label><select id="ejw-jenis" name="jenis_ujian_id" class="select" data-no-search="1"><option value="0">-- Umum --</option>{% for j in data.jenis %}<option value="{{ j[0] }}">{{ j[1] }}</option>{% endfor %}</select></div>
+        <div class="form-row"><label class="form-label">Durasi (Menit)*</label><input id="ejw-durasi" name="durasi_menit" type="number" class="input tabular" min="10" max="300" required></div>
+        <div class="form-row"><label class="form-label">Token*</label><input id="ejw-token" name="token_ujian" class="input mono" required></div>
+        <div class="form-row"><label class="form-label">Waktu Mulai*</label><input id="ejw-mulai" name="waktu_mulai" type="datetime-local" class="input" required></div>
+        <div class="form-row"><label class="form-label">Waktu Selesai*</label><input id="ejw-selesai" name="waktu_selesai" type="datetime-local" class="input" required></div>
+        <div class="form-row">
+          <label class="form-label">Status Ujian</label>
+          <select id="ejw-st" name="status_ujian" class="select" data-no-search="1"><option value="berlangsung">Berlangsung</option><option value="terjadwal">Terjadwal</option><option value="selesai">Selesai</option><option value="draf">Draf</option></select>
+        </div>
+        <div class="form-row"><label class="form-label">Maks Pelanggaran Anti-Cheat</label><input id="ejw-maks" name="maks_pelanggaran" type="number" class="input tabular" min="1" max="20"></div>
+        <div class="form-row" style="grid-column:1/-1;display:flex;gap:16px;flex-wrap:wrap">
+          <label style="display:inline-flex;align-items:center;gap:6px"><input id="ejw-acak-s" type="checkbox" name="acak_soal" value="1"> Acak Urutan Soal</label>
+          <label style="display:inline-flex;align-items:center;gap:6px"><input id="ejw-acak-o" type="checkbox" name="acak_opsi" value="1"> Acak Opsi Jawaban</label>
+          <label style="display:inline-flex;align-items:center;gap:6px"><input id="ejw-nilai" type="checkbox" name="tampilkan_nilai" value="1"> Tampilkan Nilai ke Siswa</label>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-edit-jadwal').hidden=true">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function bukaEditJadwal(btn) {
+  document.getElementById("form-edit-jadwal").action = "/cbtjadwal/" + btn.dataset.id + "/edit";
+  document.getElementById("ejw-kode").value = btn.dataset.kode;
+  document.getElementById("ejw-judul").value = btn.dataset.judul;
+  document.getElementById("ejw-bank").value = btn.dataset.bank;
+  document.getElementById("ejw-jenis").value = btn.dataset.jenis;
+  document.getElementById("ejw-durasi").value = btn.dataset.durasi;
+  document.getElementById("ejw-token").value = btn.dataset.token;
+  document.getElementById("ejw-mulai").value = btn.dataset.mulai;
+  document.getElementById("ejw-selesai").value = btn.dataset.selesai;
+  document.getElementById("ejw-st").value = btn.dataset.st;
+  document.getElementById("ejw-maks").value = btn.dataset.maks;
+  document.getElementById("ejw-acak-s").checked = btn.dataset.acakS === "1";
+  document.getElementById("ejw-acak-o").checked = btn.dataset.acakO === "1";
+  document.getElementById("ejw-nilai").checked = btn.dataset.nilai === "1";
+  document.getElementById("modal-edit-jadwal").hidden = false;
+}
+function syncBulkJadwal() {
+  var ids = [];
+  document.querySelectorAll(".chk-jadwal:checked").forEach(function (c) { ids.push(c.value); });
+  if (!ids.length) { window.CBTGaruda && window.CBTGaruda.showToast("Centang minimal satu jadwal.", true); return false; }
+  document.getElementById("bulk-jadwal-ids").value = ids.join(",");
+  return true;
+}
+</script>
+{% endblock %}
