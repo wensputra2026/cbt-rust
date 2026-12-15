@@ -1,0 +1,9 @@
+[package]
+name = "cbt_cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "mysql"] }
+dotenvy = "0.15"

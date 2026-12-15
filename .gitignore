@@ -1,27 +1,13 @@
-# Rust build artifacts & binaries
-/target/
-*.exe
-*.pdb
-*.dll
-*.so
-*.dylib
-
-# Environment & local secrets
+/target
+/dist
+/backups
+/uploads
 .env
-.env.local
-.env.*.local
-
-# Uploads & runtime backups (keep directory placeholder)
-/uploads/*
-!/uploads/.gitkeep
-/backups/
+.env.*
+!.env.example
+*.log
 *.sql
 !migrations/*.sql
-*.log
-
-# OS & IDE files
-.DS_Store
-Thumbs.db
-.vscode/
-.idea/
-*.swp
+*.zip
+*.dump
+*.bak

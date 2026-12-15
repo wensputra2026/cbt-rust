@@ -1,0 +1,8 @@
+[build]
+target = "crates/web/index.html"
+dist = "dist"
+public_url = "/"
+filehash = true
+
+[watch]
+watch = ["crates/web", "crates/shared"]
