@@ -2657,3 +2657,186 @@ async fn parity_ai_live_http_generator_and_async_grading_worker() {
         panic!("parity_ai_live_http_generator_and_async_grading_worker FAILED: {err}");
     }
 }
+
+#[tokio::test]
+async fn parity_sync_benlutu_data_center_api_idempotent() {
+    // Mock Benlutu Data Center REST API v1 (/api/v1/school, /semesters, /subjects, /rombel, /teachers, /students)
+    let auth_check = |headers: &axum::http::HeaderMap| {
+        assert_eq!(
+            headers
+                .get(axum::http::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("Bearer bdc-test-token-2026"),
+            "Benlutu Data Center wajib Authorization: Bearer <token>"
+        );
+    };
+
+    let mock_bdc = axum::Router::new()
+        .route(
+            "/api/v1/school",
+            axum::routing::get(move |h: axum::http::HeaderMap| async move {
+                auth_check(&h);
+                axum::Json(serde_json::json!({"data": {"name": "SMAN BENLUTU"}}))
+            }),
+        )
+        .route(
+            "/api/v1/semesters",
+            axum::routing::get(move |h: axum::http::HeaderMap| async move {
+                auth_check(&h);
+                axum::Json(serde_json::json!({"data": [{"id": 10, "academic_year_code": "2026/2027", "semester_number": 1}]}))
+            }),
+        )
+        .route(
+            "/api/v1/subjects",
+            axum::routing::get(move |h: axum::http::HeaderMap| async move {
+                auth_check(&h);
+                axum::Json(serde_json::json!({"data": [{"id": 8801, "code": "__BDC_MP__", "name": "Mapel Uji Benlutu", "group": "Umum"}]}))
+            }),
+        )
+        .route(
+            "/api/v1/rombel",
+            axum::routing::get(move |h: axum::http::HeaderMap| async move {
+                auth_check(&h);
+                axum::Json(serde_json::json!({
+                    "data": [
+                        {"id": 8802, "name": "__BDC_X_1__", "rombel_type": "kelas", "grade_code": "X"},
+                        {"id": 8803, "name": "Ekskul Pramuka", "rombel_type": "ekskul", "grade_code": "X"}
+                    ],
+                    "meta": {"last_page": 1}
+                }))
+            }),
+        )
+        .route(
+            "/api/v1/teachers",
+            axum::routing::get(move |h: axum::http::HeaderMap| async move {
+                auth_check(&h);
+                axum::Json(serde_json::json!({
+                    "data": [{
+                        "id": 8804,
+                        "full_name": "Guru Uji Benlutu",
+                        "front_title": "",
+                        "back_title": "S.Pd",
+                        "nip": "199900008804",
+                        "sso_username": "guru.bdc.uji@smanben.sch.id",
+                        "school_email": "guru.bdc.uji@smanben.sch.id",
+                        "gender": "L"
+                    }],
+                    "meta": {"last_page": 1}
+                }))
+            }),
+        )
+        .route(
+            "/api/v1/students",
+            axum::routing::get(move |h: axum::http::HeaderMap| async move {
+                auth_check(&h);
+                axum::Json(serde_json::json!({
+                    "data": [{
+                        "id": 8805,
+                        "full_name": "Siswa Uji Benlutu",
+                        "active_rombel": "__BDC_X_1__",
+                        "nis": "998805",
+                        "nisn": "0099880501",
+                        "gender": "P",
+                        "religion": "Kristen"
+                    }],
+                    "meta": {"last_page": 1}
+                }))
+            }),
+        );
+
+    let mock_l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = mock_l.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(mock_l, mock_bdc).await;
+    });
+
+    let (addr, state) = boot_test_server().await;
+    let admin = create_session(&state, 1, "adminCBT".into(), UserRole::Admin).await;
+    let bdc_url = format!("http://{mock_addr}");
+    let bdc_host = mock_addr.to_string();
+
+    let body = serde_json::json!({
+        "source_url": bdc_url,
+        "mode": "benlutu_api",
+        "api_token": "bdc-test-token-2026",
+        "entities": [],
+        "sync_media": false
+    })
+    .to_string();
+
+    let res: Result<(), String> = async {
+        // 1. Preview (Dry-Run) -> 1 mapel + 1 guru + 1 kelas (ekskul terfilter!) + 1 siswa = 4 insert, 0 ditulis ke DB
+        let r_prev = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/sync/preview",
+            Some(&admin.session_id),
+            Some(&admin.csrf_token),
+            Some(&body),
+        )
+        .await;
+        if r_prev.status != 200 {
+            return Err(format!("Dry-Run benlutu_api gagal: {} {}", r_prev.status, r_prev.body));
+        }
+        let pj: Value = serde_json::from_str(&r_prev.body).unwrap();
+        if pj["data"]["total_inserted"].as_u64() != Some(4) {
+            return Err(format!("Dry-Run seharusnya estimasi 4 tambah, dapat: {}", r_prev.body));
+        }
+
+        // 2. Pull #1 -> tambah 4 data (mapel, guru, kelas, siswa)
+        let r_p1 = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/sync/pull",
+            Some(&admin.session_id),
+            Some(&admin.csrf_token),
+            Some(&body),
+        )
+        .await;
+        if r_p1.status != 200 {
+            return Err(format!("Pull #1 benlutu_api gagal: {} {}", r_p1.status, r_p1.body));
+        }
+        let p1j: Value = serde_json::from_str(&r_p1.body).unwrap();
+        if p1j["data"]["total_inserted"].as_u64() != Some(4) {
+            return Err(format!("Pull #1 seharusnya 4 tambah, dapat: {}", r_p1.body));
+        }
+
+        // 3. Pull #2 (Ulangi) -> WAJIB 0 tambah, 0 update (100% anti-dobel!)
+        let r_p2 = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/sync/pull",
+            Some(&admin.session_id),
+            Some(&admin.csrf_token),
+            Some(&body),
+        )
+        .await;
+        if r_p2.status != 200 {
+            return Err(format!("Pull #2 benlutu_api gagal: {} {}", r_p2.status, r_p2.body));
+        }
+        let p2j: Value = serde_json::from_str(&r_p2.body).unwrap();
+        if p2j["data"]["total_inserted"].as_u64() != Some(0)
+            || p2j["data"]["total_updated"].as_u64() != Some(0)
+        {
+            return Err(format!("Pull #2 harus 0 tambah & 0 update, dapat: {}", r_p2.body));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    // Bersihkan seluruh residu uji
+    let _ = sqlx::query("DELETE FROM kelas_siswa WHERE id_siswa IN (SELECT id_siswa FROM master_siswa WHERE nisn = '0099880501')").execute(&state.db).await;
+    let _ = sqlx::query("DELETE FROM buku_induk WHERE id_siswa IN (SELECT id_siswa FROM master_siswa WHERE nisn = '0099880501')").execute(&state.db).await;
+    let _ = sqlx::query("DELETE FROM master_siswa WHERE nisn = '0099880501'").execute(&state.db).await;
+    let _ = sqlx::query("DELETE FROM master_kelas WHERE kode_kelas = '__BDC_X_1__'").execute(&state.db).await;
+    let _ = sqlx::query("DELETE FROM master_guru WHERE nip = '199900008804'").execute(&state.db).await;
+    let _ = sqlx::query("DELETE FROM master_mapel WHERE kode = '__BDC_MP__'").execute(&state.db).await;
+    let _ = sqlx::query("DELETE FROM sync_external_map WHERE source_host = ?").bind(&bdc_host).execute(&state.db).await;
+    let _ = sqlx::query("DELETE FROM sync_job_logs WHERE source_url = ?").bind(&bdc_url).execute(&state.db).await;
+    destroy_session(&state, &admin.session_id).await;
+
+    if let Err(err) = res {
+        panic!("parity_sync_benlutu_data_center_api_idempotent FAILED: {err}");
+    }
+}

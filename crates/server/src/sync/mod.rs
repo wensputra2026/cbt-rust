@@ -773,11 +773,496 @@ fn parse_snapshot_str(raw: &str) -> AppResult<SyncSnapshot> {
     })
 }
 
+fn trunc(s: &str, max_chars: usize) -> String {
+    s.trim().chars().take(max_chars).collect()
+}
+
+fn normalize_phone_13(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '+')
+        .collect();
+    let norm = if let Some(rest) = cleaned.strip_prefix("+62") {
+        format!("0{rest}")
+    } else if cleaned.starts_with("62") && cleaned.len() >= 10 {
+        format!("0{}", &cleaned[2..])
+    } else {
+        cleaned
+    };
+    norm.chars().take(13).collect()
+}
+
+fn normalize_agama_10(raw: &str) -> String {
+    let t = raw.trim();
+    let low = t.to_ascii_lowercase();
+    if low.contains("kristen") || low.contains("protestan") {
+        "Kristen".to_string()
+    } else if low.contains("katolik") {
+        "Katolik".to_string()
+    } else if low.contains("islam") {
+        "Islam".to_string()
+    } else if low.contains("hindu") {
+        "Hindu".to_string()
+    } else if low.contains("buddha") || low.contains("budha") {
+        "Buddha".to_string()
+    } else if low.contains("konghucu") || low.contains("khonghucu") {
+        "Konghucu".to_string()
+    } else {
+        trunc(t, 10)
+    }
+}
+
+fn parse_kelas_awal_int(raw: &str) -> i32 {
+    if let Ok(n) = raw.trim().parse::<i32>() {
+        if (1..=12).contains(&n) {
+            return n;
+        }
+    }
+    parse_grade_level_num("", raw)
+}
+
+fn parse_grade_level_num(gcode: &str, nama: &str) -> i32 {
+    let g = format!("{gcode} {nama}").to_ascii_uppercase();
+    if g.contains("XII") || g.contains("12") {
+        12
+    } else if g.contains("XI") || g.contains("11") {
+        11
+    } else if g.contains("10") || g.starts_with("X ") || g.contains(" X ") || g.starts_with("X-") || g.trim() == "X" {
+        10
+    } else if g.contains("IX") || g.contains("9") {
+        9
+    } else if g.contains("VIII") || g.contains("8") {
+        8
+    } else if g.contains("VII") || g.contains("7") {
+        7
+    } else {
+        10
+    }
+}
+
+async fn fetch_benlutu_json(
+    state: &AppState,
+    base_url: &str,
+    token: &str,
+    path: &str,
+) -> AppResult<Value> {
+    let url = format!("{}{}", base_url.trim_end_matches('/'), path);
+    let resp = state
+        .http_client
+        .get(&url)
+        .bearer_auth(token)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| {
+            AppError::BadRequest(format!(
+                "Gagal menghubungi Benlutu Data Center ({url}): {e}. Pastikan server online."
+            ))
+        })?;
+    let status = resp.status();
+    let txt = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let code = status.as_u16();
+        if code == 401 || code == 403 {
+            return Err(AppError::BadRequest(format!(
+                "Bearer Token ditolak oleh Benlutu Data Center ({path}, HTTP {code}). Pastikan token dibuat di /api-management dengan Preset 'Ringkas (CBT / Lainnya)' (scopes: school:read, academic:read, teachers:read, students:read)."
+            )));
+        }
+        let snippet: String = txt.chars().take(240).collect();
+        return Err(AppError::BadRequest(format!(
+            "Benlutu Data Center ({path}) membalas HTTP {code}: {snippet}"
+        )));
+    }
+    serde_json::from_str::<Value>(&txt).map_err(|e| {
+        AppError::BadRequest(format!(
+            "Respon Benlutu Data Center ({path}) bukan JSON valid: {e}"
+        ))
+    })
+}
+
+/// Menarik data pokok sekolah dari Benlutu Data Center REST API v1 (`https://server.smanben.sch.id`)
+/// menggunakan Bearer Token, lalu menormalisasinya ke `SyncSnapshot` untuk diproses oleh engine idempoten anti-dobel.
+async fn fetch_benlutu_snapshot(
+    state: &AppState,
+    base_url: &str,
+    token: &str,
+) -> AppResult<SyncSnapshot> {
+    if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
+        return Err(AppError::BadRequest(
+            "URL Benlutu Data Center harus diawali http:// atau https:// (mis. https://server.smanben.sch.id)."
+                .into(),
+        ));
+    }
+    if token.trim().is_empty() {
+        return Err(AppError::BadRequest(
+            "Bearer Token wajib diisi. Buat token di https://server.smanben.sch.id/api-management (Preset: Ringkas CBT) lalu tempel pada kolom Token."
+                .into(),
+        ));
+    }
+
+    // 1. Uji koneksi & Profil Sekolah (/api/v1/school)
+    let school_val = fetch_benlutu_json(state, base_url, token, "/api/v1/school").await?;
+    let source_school = school_val
+        .pointer("/data/name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Benlutu Data Center")
+        .to_string();
+
+    // 2. Semester & Tahun Pelajaran Aktif (/api/v1/semesters?active_only=1)
+    let mut tahun = Vec::new();
+    let mut semester = Vec::new();
+    let mut sem_server_id: i32 = 0;
+    let mut active_tp_remote_id: i32 = 1;
+    let mut active_smt_remote_id: i32 = 1;
+    if let Ok(sem_val) =
+        fetch_benlutu_json(state, base_url, token, "/api/v1/semesters?active_only=1").await
+    {
+        if let Some(arr) = sem_val.get("data").and_then(|v| v.as_array()) {
+            if let Some(sem) = arr.first() {
+                sem_server_id = sem.get("id").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                let ay = sem
+                    .get("academic_year_code")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("2026/2027")
+                    .trim()
+                    .replace('-', "/");
+                let snum = sem.get("semester_number").and_then(|v| v.as_i64()).unwrap_or(1) as i32;
+                active_tp_remote_id = sem_server_id.max(1);
+                active_smt_remote_id = if snum == 2 { 2 } else { 1 };
+                tahun.push(SyncTahun {
+                    id_tp: active_tp_remote_id,
+                    tahun: ay,
+                    active: 1,
+                });
+                semester.push(SyncSemester {
+                    id_smt: active_smt_remote_id,
+                    smt: if snum == 2 { "Genap".into() } else { "Ganjil".into() },
+                    nama_smt: if snum == 2 { "II (dua)".into() } else { "I (satu)".into() },
+                    active: 1,
+                });
+            }
+        }
+    }
+
+    // 3. Mata Pelajaran (/api/v1/subjects?per_page=200)
+    let mut mapel = Vec::new();
+    if let Ok(sub_val) =
+        fetch_benlutu_json(state, base_url, token, "/api/v1/subjects?per_page=200").await
+    {
+        if let Some(arr) = sub_val.get("data").and_then(|v| v.as_array()) {
+            for (idx, m) in arr.iter().enumerate() {
+                let nama = m.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if nama.is_empty() {
+                    continue;
+                }
+                let mid = m
+                    .get("id")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or((idx + 1) as i64) as i32;
+                let kode_raw = m.get("code").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let kode = if kode_raw.is_empty() {
+                    format!("MP-{mid}")
+                } else {
+                    kode_raw.chars().take(20).collect()
+                };
+                let grp_raw = m.get("group").and_then(|v| v.as_str()).unwrap_or("A").trim();
+                let kelompok = match grp_raw.to_ascii_uppercase().as_str() {
+                    "A" | "UMUM" | "WAJIB" => "A".to_string(),
+                    "B" | "PILIHAN" => "B".to_string(),
+                    "C" | "PEMINATAN" | "KEJURUAN" => "C".to_string(),
+                    other if !other.is_empty() => other.chars().take(5).collect(),
+                    _ => "A".to_string(),
+                };
+                mapel.push(SyncMapel {
+                    id_mapel: mid,
+                    kode,
+                    nama_mapel: nama.to_string(),
+                    kelompok,
+                    status: 1,
+                });
+            }
+        }
+    }
+
+    // 4. Rombel / Kelas Reguler Semester Aktif (/api/v1/rombel)
+    let mut kelas = Vec::new();
+    let mut rombel_name_to_id: HashMap<String, i32> = HashMap::new();
+    for page in 1..=10 {
+        let path = if sem_server_id > 0 {
+            format!("/api/v1/rombel?semester_id={sem_server_id}&per_page=100&page={page}")
+        } else {
+            format!("/api/v1/rombel?per_page=100&page={page}")
+        };
+        let Ok(v) = fetch_benlutu_json(state, base_url, token, &path).await else {
+            break;
+        };
+        let Some(arr) = v.get("data").and_then(|x| x.as_array()) else {
+            break;
+        };
+        if arr.is_empty() {
+            break;
+        }
+        for (idx, rb) in arr.iter().enumerate() {
+            let rtype = rb
+                .get("rombel_type")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if !rtype.is_empty() && rtype != "kelas" && rtype != "reguler" {
+                continue;
+            }
+            let nama = rb.get("name").and_then(|x| x.as_str()).unwrap_or("").trim();
+            if nama.is_empty() {
+                continue;
+            }
+            let kid = rb
+                .get("id")
+                .and_then(|x| x.as_i64())
+                .unwrap_or(((page - 1) * 100 + idx + 1) as i64) as i32;
+            let gcode = rb.get("grade_code").and_then(|x| x.as_str()).unwrap_or("");
+            let level_id = parse_grade_level_num(gcode, nama);
+            rombel_name_to_id.insert(nama.to_ascii_lowercase(), kid);
+            kelas.push(SyncKelas {
+                id_kelas: kid,
+                id_tp: active_tp_remote_id,
+                id_smt: active_smt_remote_id,
+                kode_kelas: nama.to_string(),
+                nama_kelas: nama.to_string(),
+                level_id,
+                jurusan_id: 0,
+                guru_id: None,
+            });
+        }
+        let last_page = v.pointer("/meta/last_page").and_then(|x| x.as_i64()).unwrap_or(1);
+        if (page as i64) >= last_page {
+            break;
+        }
+    }
+
+    // 5. Guru / GTK Aktif (/api/v1/teachers?status=aktif) + gabung SSO GTK bila scope sso:gtk tersedia
+    let mut guru = Vec::new();
+    let mut seen_guru_ids: HashSet<i32> = HashSet::new();
+    for page in 1..=10 {
+        let path = format!("/api/v1/teachers?status=aktif&per_page=200&page={page}");
+        let Ok(v) = fetch_benlutu_json(state, base_url, token, &path).await else {
+            break;
+        };
+        let Some(arr) = v.get("data").and_then(|x| x.as_array()) else {
+            break;
+        };
+        if arr.is_empty() {
+            break;
+        }
+        for (idx, t) in arr.iter().enumerate() {
+            let full = t.get("full_name").and_then(|x| x.as_str()).unwrap_or("").trim();
+            if full.is_empty() {
+                continue;
+            }
+            let tid = t
+                .get("id")
+                .and_then(|x| x.as_i64())
+                .unwrap_or(((page - 1) * 200 + idx + 1) as i64) as i32;
+            if !seen_guru_ids.insert(tid) {
+                continue;
+            }
+            let front = t.get("front_title").and_then(|x| x.as_str()).unwrap_or("").trim();
+            let back = t.get("back_title").and_then(|x| x.as_str()).unwrap_or("").trim();
+            let nama_gelar = format!(
+                "{}{}{}",
+                if front.is_empty() { String::new() } else { format!("{front} ") },
+                full,
+                if back.is_empty() { String::new() } else { format!(", {back}") }
+            );
+            let sso_u = t
+                .get("sso_username")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let nip = t.get("nip").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            let username = if !sso_u.is_empty() {
+                sso_u
+            } else if !nip.is_empty() {
+                nip.clone()
+            } else {
+                format!("guru.{tid}")
+            };
+            let email = t
+                .get("school_email")
+                .and_then(|x| x.as_str())
+                .or_else(|| t.get("email").and_then(|x| x.as_str()))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let no_hp = t
+                .get("phone")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let jk = if t
+                .get("gender")
+                .and_then(|x| x.as_str())
+                .unwrap_or("L")
+                .to_ascii_uppercase()
+                .starts_with('P')
+            {
+                "P".to_string()
+            } else {
+                "L".to_string()
+            };
+            let sso_pass = t
+                .get("sso_password")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            guru.push(SyncGuru {
+                id_guru: tid,
+                nip,
+                nama_guru: nama_gelar,
+                username,
+                password: sso_pass,
+                email,
+                no_hp,
+                jenis_kelamin: jk,
+                foto: String::new(),
+            });
+        }
+        let last_page = v.pointer("/meta/last_page").and_then(|x| x.as_i64()).unwrap_or(1);
+        if (page as i64) >= last_page {
+            break;
+        }
+    }
+
+    // 6. Siswa Aktif Semester Berjalan (/api/v1/students?status=aktif)
+    let mut siswa = Vec::new();
+    for page in 1..=25 {
+        let path = if sem_server_id > 0 {
+            format!("/api/v1/students?status=aktif&semester_id={sem_server_id}&per_page=200&page={page}")
+        } else {
+            format!("/api/v1/students?status=aktif&per_page=200&page={page}")
+        };
+        let Ok(v) = fetch_benlutu_json(state, base_url, token, &path).await else {
+            break;
+        };
+        let Some(arr) = v.get("data").and_then(|x| x.as_array()) else {
+            break;
+        };
+        if arr.is_empty() {
+            break;
+        }
+        for (idx, s) in arr.iter().enumerate() {
+            let nama = s.get("full_name").and_then(|x| x.as_str()).unwrap_or("").trim();
+            if nama.is_empty() {
+                continue;
+            }
+            let sid = s
+                .get("id")
+                .and_then(|x| x.as_i64())
+                .unwrap_or(((page - 1) * 200 + idx + 1) as i64) as i32;
+            let nis = s.get("nis").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            let nisn = s.get("nisn").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            let nis_final = if !nis.is_empty() {
+                nis
+            } else if !nisn.is_empty() {
+                nisn.clone()
+            } else {
+                format!("S{sid}")
+            };
+            let username = if !nisn.is_empty() {
+                nisn.clone()
+            } else {
+                nis_final.clone()
+            };
+            let jk = if s
+                .get("gender")
+                .and_then(|x| x.as_str())
+                .unwrap_or("L")
+                .to_ascii_uppercase()
+                .starts_with('P')
+            {
+                "P".to_string()
+            } else {
+                "L".to_string()
+            };
+            let agama = s
+                .get("religion")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let rombel = s
+                .get("active_rombel")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim();
+            let id_kelas = if rombel.is_empty() {
+                None
+            } else {
+                rombel_name_to_id.get(&rombel.to_ascii_lowercase()).copied()
+            };
+            siswa.push(SyncSiswa {
+                id_siswa: sid,
+                nisn,
+                nis: nis_final,
+                nama: nama.to_string(),
+                jenis_kelamin: jk,
+                username: username.clone(),
+                password: username,
+                agama,
+                kelas_awal: rombel.to_string(),
+                tahun_masuk: String::new(),
+                foto: String::new(),
+                id_kelas,
+                id_tp: Some(active_tp_remote_id),
+                id_smt: Some(active_smt_remote_id),
+            });
+        }
+        let last_page = v.pointer("/meta/last_page").and_then(|x| x.as_i64()).unwrap_or(1);
+        if (page as i64) >= last_page {
+            break;
+        }
+    }
+
+    Ok(SyncSnapshot {
+        schema_version: "benlutu-v1".into(),
+        exported_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        source_school,
+        tahun,
+        semester,
+        jurusan: vec![],
+        mapel,
+        guru,
+        kelas,
+        siswa,
+        cbt_jenis: vec![],
+        cbt_ruang: vec![],
+        cbt_sesi: vec![],
+        bank_soal: vec![],
+        soal: vec![],
+        jadwal: vec![],
+    })
+}
+
 async fn fetch_remote_snapshot(state: &AppState, req: &SyncRequest) -> AppResult<SyncSnapshot> {
     let mode = req.mode.trim().to_ascii_lowercase();
     let base_url = req.source_url.trim().trim_end_matches('/');
 
     match mode.as_str() {
+        "benlutu_api" => {
+            let token = req
+                .api_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(state.config.sync_api_token.trim());
+            fetch_benlutu_snapshot(state, base_url, token).await
+        }
         "json_snapshot" => {
             let raw = req
                 .raw_snapshot_json
@@ -898,7 +1383,7 @@ async fn fetch_remote_snapshot(state: &AppState, req: &SyncRequest) -> AppResult
             ))
         }
         other => Err(AppError::BadRequest(format!(
-            "Mode sinkronisasi '{other}' tidak valid. Gunakan 'cbt_rust_api', 'legacy_ci3', atau 'json_snapshot'."
+            "Mode sinkronisasi '{other}' tidak valid. Gunakan 'benlutu_api', 'cbt_rust_api', 'legacy_ci3', atau 'json_snapshot'."
         ))),
     }
 }
@@ -1039,6 +1524,13 @@ async fn execute_sync_inner(
     let mut map_bank: HashMap<i32, i32> = HashMap::new();
     let mut touched_banks: HashSet<i32> = HashSet::new();
     let mut media_paths: HashSet<String> = HashSet::new();
+
+    let default_jurusan_id: i32 = sqlx::query_scalar(
+        "SELECT COALESCE(MIN(id_jurusan), 0) FROM master_jurusan WHERE status = 1",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
 
     // Muat peta eksisting untuk host ini agar FK dapat di-resolve meskipun beberapa entitas tidak dicentang ulang
     let existing_maps = sqlx::query(
@@ -1243,9 +1735,9 @@ async fn execute_sync_inner(
                     sqlx::query(
                         "UPDATE master_mapel SET nama_mapel = ?, kode = ?, kelompok = ?, status = ? WHERE id_mapel = ?",
                     )
-                    .bind(item.nama_mapel.trim())
-                    .bind(item.kode.trim())
-                    .bind(item.kelompok.trim())
+                    .bind(trunc(&item.nama_mapel, 50))
+                    .bind(trunc(&item.kode, 20))
+                    .bind(if item.kelompok.trim().is_empty() { "A".into() } else { trunc(&item.kelompok, 5) })
                     .bind(item.status)
                     .bind(lid)
                     .execute(pool)
@@ -1275,9 +1767,9 @@ async fn execute_sync_inner(
                         "INSERT INTO master_mapel (nama_mapel, kode, kelompok, bobot_p, bobot_k, jenjang, urutan, status, deletable, urutan_tampil)
                          VALUES (?, ?, ?, 0, 0, 0, 0, ?, 1, 0)",
                     )
-                    .bind(item.nama_mapel.trim())
-                    .bind(item.kode.trim())
-                    .bind(if item.kelompok.trim().is_empty() { "A" } else { item.kelompok.trim() })
+                    .bind(trunc(&item.nama_mapel, 50))
+                    .bind(trunc(&item.kode, 20))
+                    .bind(if item.kelompok.trim().is_empty() { "A".into() } else { trunc(&item.kelompok, 5) })
                     .bind(item.status)
                     .execute(pool)
                     .await?;
@@ -1321,11 +1813,11 @@ async fn execute_sync_inner(
                     sqlx::query(
                         "UPDATE master_guru SET nama_guru = ?, nip = ?, email = ?, no_hp = ?, jenis_kelamin = ? WHERE id_guru = ?",
                     )
-                    .bind(item.nama_guru.trim())
-                    .bind(item.nip.trim())
-                    .bind(item.email.trim())
-                    .bind(item.no_hp.trim())
-                    .bind(item.jenis_kelamin.trim())
+                    .bind(trunc(&item.nama_guru, 50))
+                    .bind(trunc(&item.nip, 30))
+                    .bind(trunc(&item.email, 254))
+                    .bind(normalize_phone_13(&item.no_hp))
+                    .bind(trunc(&item.jenis_kelamin, 10))
                     .bind(lid)
                     .execute(pool)
                     .await?;
@@ -1336,12 +1828,14 @@ async fn execute_sync_inner(
             }
             let local: Option<(i32,)> = sqlx::query_as(
                 "SELECT id_guru FROM master_guru
-                 WHERE (TRIM(COALESCE(nip,'')) <> '' AND TRIM(nip) <> '-' AND TRIM(nip) = ?)
+                 WHERE (TRIM(COALESCE(nip,'')) <> '' AND TRIM(nip) <> '-' AND REPLACE(TRIM(nip), ' ', '') = ?)
                     OR (TRIM(COALESCE(username,'')) <> '' AND LOWER(TRIM(username)) = ?)
+                    OR (TRIM(COALESCE(nama_guru,'')) <> '' AND UPPER(TRIM(nama_guru)) = ?)
                  LIMIT 1",
             )
-            .bind(item.nip.trim())
+            .bind(item.nip.trim().replace(' ', ""))
             .bind(item.username.trim().to_ascii_lowercase())
+            .bind(item.nama_guru.trim().to_ascii_uppercase())
             .fetch_optional(pool)
             .await?;
             if let Some((lid,)) = local {
@@ -1356,13 +1850,13 @@ async fn execute_sync_inner(
                         "INSERT INTO master_guru (nip, nama_guru, username, password, email, no_hp, jenis_kelamin, foto)
                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     )
-                    .bind(item.nip.trim())
-                    .bind(item.nama_guru.trim())
-                    .bind(item.username.trim())
+                    .bind(trunc(&item.nip, 30))
+                    .bind(trunc(&item.nama_guru, 50))
+                    .bind(trunc(&item.username, 50))
                     .bind(item.password.trim())
-                    .bind(item.email.trim())
-                    .bind(item.no_hp.trim())
-                    .bind(item.jenis_kelamin.trim())
+                    .bind(trunc(&item.email, 254))
+                    .bind(normalize_phone_13(&item.no_hp))
+                    .bind(trunc(&item.jenis_kelamin, 10))
                     .bind(item.foto.trim())
                     .execute(pool)
                     .await?;
@@ -1390,7 +1884,10 @@ async fn execute_sync_inner(
         for item in &snap.kelas {
             let local_tp = map_tp.get(&item.id_tp).copied().unwrap_or(period.id_tp);
             let local_smt = map_smt.get(&item.id_smt).copied().unwrap_or(period.id_smt);
-            let local_jur = map_jurusan.get(&item.jurusan_id).copied().unwrap_or(item.jurusan_id);
+            let local_jur = map_jurusan
+                .get(&item.jurusan_id)
+                .copied()
+                .unwrap_or_else(|| if item.jurusan_id > 0 { item.jurusan_id } else { default_jurusan_id });
             let local_guru = item.guru_id.and_then(|g| map_guru.get(&g).copied().or(Some(g)));
             let nk = format!(
                 "{}|{}|{}",
@@ -1410,7 +1907,7 @@ async fn execute_sync_inner(
                         "UPDATE master_kelas SET nama_kelas = ?, level_id = ?, jurusan_id = ?, guru_id = COALESCE(?, guru_id)
                          WHERE id_kelas = ?",
                     )
-                    .bind(item.nama_kelas.trim())
+                    .bind(trunc(&item.nama_kelas, 30))
                     .bind(item.level_id)
                     .bind(local_jur)
                     .bind(local_guru)
@@ -1448,8 +1945,8 @@ async fn execute_sync_inner(
                     )
                     .bind(local_tp)
                     .bind(local_smt)
-                    .bind(item.nama_kelas.trim())
-                    .bind(item.kode_kelas.trim())
+                    .bind(trunc(&item.nama_kelas, 30))
+                    .bind(trunc(&item.kode_kelas, 20))
                     .bind(local_jur)
                     .bind(item.level_id)
                     .bind(local_guru)
@@ -1494,12 +1991,31 @@ async fn execute_sync_inner(
                     sqlx::query(
                         "UPDATE master_siswa SET nama = ?, jenis_kelamin = ?, agama = ? WHERE id_siswa = ?",
                     )
-                    .bind(item.nama.trim())
-                    .bind(item.jenis_kelamin.trim())
-                    .bind(item.agama.trim())
+                    .bind(trunc(&item.nama, 50))
+                    .bind(trunc(&item.jenis_kelamin, 1))
+                    .bind(normalize_agama_10(&item.agama))
                     .bind(lid)
                     .execute(pool)
                     .await?;
+                    if let Some(rkls) = item.id_kelas {
+                        if let Some(&lkls) = map_kelas.get(&rkls) {
+                            let ltp = item.id_tp.and_then(|t| map_tp.get(&t).copied()).unwrap_or(period.id_tp);
+                            let lsmt = item.id_smt.and_then(|s| map_smt.get(&s).copied()).unwrap_or(period.id_smt);
+                            let id_ks = crate::db::kelas_repo::make_kelas_siswa_pk(ltp, lsmt, lid);
+                            let _ = sqlx::query(
+                                "INSERT INTO kelas_siswa (id_kelas_siswa, id_tp, id_smt, id_siswa, id_kelas)
+                                 VALUES (?, ?, ?, ?, ?)
+                                 ON DUPLICATE KEY UPDATE id_kelas = VALUES(id_kelas)",
+                            )
+                            .bind(id_ks)
+                            .bind(ltp)
+                            .bind(lsmt)
+                            .bind(lid)
+                            .bind(lkls)
+                            .execute(pool)
+                            .await;
+                        }
+                    }
                     upsert_map(pool, host, "siswa", item.id_siswa, &nk, lid, &hash).await?;
                 }
                 st.updated += 1;
@@ -1519,39 +2035,79 @@ async fn execute_sync_inner(
             .await?;
             if let Some((lid,)) = local {
                 if !is_dry_run {
+                    if let Some(rkls) = item.id_kelas {
+                        if let Some(&lkls) = map_kelas.get(&rkls) {
+                            let ltp = item.id_tp.and_then(|t| map_tp.get(&t).copied()).unwrap_or(period.id_tp);
+                            let lsmt = item.id_smt.and_then(|s| map_smt.get(&s).copied()).unwrap_or(period.id_smt);
+                            let id_ks = crate::db::kelas_repo::make_kelas_siswa_pk(ltp, lsmt, lid);
+                            let _ = sqlx::query(
+                                "INSERT IGNORE INTO kelas_siswa (id_kelas_siswa, id_tp, id_smt, id_siswa, id_kelas)
+                                 VALUES (?, ?, ?, ?, ?)",
+                            )
+                            .bind(id_ks)
+                            .bind(ltp)
+                            .bind(lsmt)
+                            .bind(lid)
+                            .bind(lkls)
+                            .execute(pool)
+                            .await;
+                        }
+                    }
                     upsert_map(pool, host, "siswa", item.id_siswa, &nk, lid, &hash).await?;
                 }
                 st.skipped += 1;
             } else {
                 if !is_dry_run {
+                    let uid = uuid::Uuid::new_v4().to_string();
+                    let uname = trunc(&item.username, 50);
+                    let pwd = if item.password.trim().is_empty() {
+                        uname.clone()
+                    } else {
+                        item.password.trim().to_string()
+                    };
+                    let foto = if item.foto.trim().is_empty() {
+                        "siswa.png".to_string()
+                    } else {
+                        trunc(&item.foto, 255)
+                    };
                     let res = sqlx::query(
-                        "INSERT INTO master_siswa (nisn, nis, nama, jenis_kelamin, username, password, kelas_awal, tahun_masuk, agama, foto)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        "INSERT INTO master_siswa
+                         (nisn, nis, nama, jenis_kelamin, username, password, kelas_awal, tahun_masuk, agama, foto, nik, warga_negara, uid)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'Indonesia', ?)",
                     )
-                    .bind(item.nisn.trim())
-                    .bind(item.nis.trim())
-                    .bind(item.nama.trim())
-                    .bind(item.jenis_kelamin.trim())
-                    .bind(item.username.trim())
-                    .bind(item.password.trim())
-                    .bind(item.kelas_awal.trim())
-                    .bind(item.tahun_masuk.trim())
-                    .bind(item.agama.trim())
-                    .bind(item.foto.trim())
+                    .bind(trunc(&item.nisn, 20))
+                    .bind(trunc(&item.nis, 20))
+                    .bind(trunc(&item.nama, 50))
+                    .bind(trunc(&item.jenis_kelamin, 1))
+                    .bind(&uname)
+                    .bind(&pwd)
+                    .bind(parse_kelas_awal_int(&item.kelas_awal))
+                    .bind(trunc(&item.tahun_masuk, 30))
+                    .bind(normalize_agama_10(&item.agama))
+                    .bind(&foto)
+                    .bind(&uid)
                     .execute(pool)
                     .await?;
                     let lid = res.last_insert_id() as i32;
+                    let _ = sqlx::query(
+                        "INSERT IGNORE INTO buku_induk (id_siswa, uid, rombel_awal, status) VALUES (?, ?, ?, 1)",
+                    )
+                    .bind(lid)
+                    .bind(&uid)
+                    .bind(trunc(&item.kelas_awal, 50))
+                    .execute(pool)
+                    .await;
                     // Tautkan ke kelas_siswa jika id_kelas tersedia
                     if let Some(rkls) = item.id_kelas {
                         if let Some(&lkls) = map_kelas.get(&rkls) {
                             let ltp = item.id_tp.and_then(|t| map_tp.get(&t).copied()).unwrap_or(period.id_tp);
                             let lsmt = item.id_smt.and_then(|s| map_smt.get(&s).copied()).unwrap_or(period.id_smt);
-                            let id_ks = format!("{ltp}{lsmt}{lid}");
+                            let id_ks = crate::db::kelas_repo::make_kelas_siswa_pk(ltp, lsmt, lid);
                             let _ = sqlx::query(
                                 "INSERT IGNORE INTO kelas_siswa (id_kelas_siswa, id_tp, id_smt, id_siswa, id_kelas)
                                  VALUES (?, ?, ?, ?, ?)",
                             )
-                            .bind(&id_ks)
+                            .bind(id_ks)
                             .bind(ltp)
                             .bind(lsmt)
                             .bind(lid)

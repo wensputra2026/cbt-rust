@@ -1064,7 +1064,7 @@ pub fn DbSyncPage() -> impl IntoView {
     let last_result = RwSignal::new(Option::<SyncRunResult>::None);
 
     let source_url = RwSignal::new("https://server.smanben.sch.id".to_string());
-    let mode = RwSignal::new("cbt_rust_api".to_string());
+    let mode = RwSignal::new("benlutu_api".to_string());
     let api_token = RwSignal::new(String::new());
     let username = RwSignal::new(String::new());
     let password = RwSignal::new(String::new());
@@ -1167,8 +1167,9 @@ pub fn DbSyncPage() -> impl IntoView {
                         <label>"Mode Penarikan Data"</label>
                         <SearchSelect
                             options=Signal::derive(|| vec![
-                                SelectOption::new("cbt_rust_api", "CBT Rust Sync API (X-Sync-Token — Direkomendasikan)"),
-                                SelectOption::new("legacy_ci3", "Legacy Garuda CBT CI3 (Login Admin)"),
+                                SelectOption::new("benlutu_api", "Benlutu Data Center REST API v1 (Bearer Token — server.smanben.sch.id)"),
+                                SelectOption::new("cbt_rust_api", "Antar-Server CBT Rust (X-Sync-Token — /api/v1/sync/export)"),
+                                SelectOption::new("legacy_ci3", "Legacy CBT CI3 (Login Admin)"),
                                 SelectOption::new("json_snapshot", "Tempel JSON Snapshot (Mode Offline / File)"),
                             ])
                             value=Signal::derive(move || mode.get())
@@ -1179,10 +1180,35 @@ pub fn DbSyncPage() -> impl IntoView {
                 </div>
 
                 {move || match mode.get().as_str() {
+                    "benlutu_api" => view! {
+                        <div class="form-group" style="max-width:620px;">
+                            <label>"Bearer Token Benlutu Data Center (kosongkan jika memakai SYNC_API_TOKEN dari .env)"</label>
+                            <input
+                                class="input"
+                                type="text"
+                                name="benlutu_bearer_token"
+                                autocomplete="off"
+                                prop:value=move || api_token.get()
+                                on:input=move |ev| api_token.set(event_target_value(&ev))
+                                placeholder="Tempel Bearer Token dari server.smanben.sch.id/api-management..."
+                            />
+                            <div style="font-size:0.78rem; color:var(--muted); margin-top:0.3rem;">
+                                "Di server.smanben.sch.id/api-management, buat token dengan Preset 'Ringkas (CBT / Lainnya)' (scopes: school:read, academic:read, teachers:read, students:read). Menarik Tahun/Semester, Mapel, Rombel Reguler, Guru Aktif, dan Siswa Aktif tanpa duplikasi."
+                            </div>
+                        </div>
+                    }.into_any(),
                     "cbt_rust_api" => view! {
-                        <div class="form-group" style="max-width:480px;">
-                            <label>"Token Sinkronisasi (X-Sync-Token — kosongkan jika memakai SYNC_API_TOKEN dari .env)"</label>
-                            <input class="input" type="password" prop:value=move || api_token.get() on:input=move |ev| api_token.set(event_target_value(&ev)) placeholder="Masukkan SYNC_API_TOKEN server pusat..." />
+                        <div class="form-group" style="max-width:540px;">
+                            <label>"Token Sinkronisasi Antar-CBT (X-Sync-Token — kosongkan jika memakai SYNC_API_TOKEN dari .env)"</label>
+                            <input
+                                class="input"
+                                type="text"
+                                name="cbt_sync_token"
+                                autocomplete="off"
+                                prop:value=move || api_token.get()
+                                on:input=move |ev| api_token.set(event_target_value(&ev))
+                                placeholder="Masukkan SYNC_API_TOKEN server CBT pusat..."
+                            />
                         </div>
                     }.into_any(),
                     "legacy_ci3" => view! {
