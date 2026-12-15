@@ -143,7 +143,18 @@ pub fn KurmerTpPage() -> impl IntoView {
 
     let open_add = move |_| {
         edit_id.set(None);
-        f_mapel.set(filter_mapel.get_untracked());
+        let default_mapel = {
+            let cur = filter_mapel.get_untracked();
+            if cur > 0 {
+                cur
+            } else {
+                payload
+                    .get_untracked()
+                    .and_then(|p| (p.mapel_list.len() == 1).then(|| p.mapel_list[0].id_mapel))
+                    .unwrap_or(0)
+            }
+        };
+        f_mapel.set(default_mapel);
         f_level.set("10".into());
         f_fase.set("E".into());
         f_kode.set(String::new());
@@ -213,13 +224,21 @@ pub fn KurmerTpPage() -> impl IntoView {
                     <div style="min-width:240px;">
                         <SearchSelect
                             options=Signal::derive(move || {
-                                let mut opts = vec![SelectOption::new("0", "Semua Mata Pelajaran")];
                                 if let Some(p) = payload.get() {
+                                    if p.mapel_list.len() == 1 {
+                                        let m = &p.mapel_list[0];
+                                        return vec![SelectOption::new(
+                                            "0",
+                                            format!("{} ({})", m.nama_mapel, m.kode),
+                                        )];
+                                    }
+                                    let mut opts = vec![SelectOption::new("0", "Semua Mata Pelajaran")];
                                     opts.extend(p.mapel_list.into_iter().map(|m| {
                                         SelectOption::new(m.id_mapel.to_string(), format!("{} ({})", m.nama_mapel, m.kode))
                                     }));
+                                    return opts;
                                 }
-                                opts
+                                vec![SelectOption::new("0", "Semua Mata Pelajaran")]
                             })
                             value=Signal::derive(move || filter_mapel.get().to_string())
                             on_change=Callback::new(move |v: String| filter_mapel.set(v.parse().unwrap_or(0)))
@@ -258,11 +277,18 @@ pub fn KurmerTpPage() -> impl IntoView {
                         </thead>
                         <tbody>
                             {move || {
-                                let list = payload.get().map(|p| p.tp_list).unwrap_or_default();
+                                let p_opt = payload.get();
+                                let no_mapel = p_opt.as_ref().map(|p| p.mapel_list.is_empty()).unwrap_or(false);
+                                let list = p_opt.map(|p| p.tp_list).unwrap_or_default();
                                 if list.is_empty() {
+                                    let empty_msg = if no_mapel {
+                                        "Belum ada mata pelajaran yang ditugaskan kepada akun guru Anda pada Jabatan Guru periode aktif. Hubungi Admin untuk mengatur Mapel Diampu."
+                                    } else {
+                                        "Belum ada Tujuan Pembelajaran untuk mata pelajaran Anda pada periode ini. Klik '+ Tambah TP' untuk mulai memetakan asesmen Kurikulum Merdeka."
+                                    };
                                     return view! {
                                         <tr><td colspan="7" style="text-align:center; color:var(--muted);">
-                                            "Belum ada Tujuan Pembelajaran pada periode ini. Klik '+ Tambah TP' untuk mulai memetakan asesmen Kurikulum Merdeka."
+                                            {empty_msg}
                                         </td></tr>
                                     }.into_any();
                                 }

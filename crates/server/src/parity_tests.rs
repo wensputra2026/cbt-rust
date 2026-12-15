@@ -2840,3 +2840,200 @@ async fn parity_sync_benlutu_data_center_api_idempotent() {
         panic!("parity_sync_benlutu_data_center_api_idempotent FAILED: {err}");
     }
 }
+
+#[tokio::test]
+async fn parity_kurmer_tp_teacher_subject_scoping() {
+    let (addr, state) = boot_test_server().await;
+    // Philipus Riwu Mbawo, S.Pd (id_guru=29, id_user=91) hanya mengampu Sejarah Indonesia (id_mapel=48)
+    let guru = create_session(
+        &state,
+        91,
+        "philipusriwumbawo@gmail.com".into(),
+        UserRole::Guru,
+    )
+    .await;
+    let admin = create_session(&state, 1, "adminCBT".into(), UserRole::Admin).await;
+    let mut created_tp_id: Option<i32> = None;
+
+    let res: Result<(), String> = async {
+        // 1. GET /api/v1/kurmer/tp sebagai Guru -> mapel_list hanya berisi Sejarah Indonesia (48), TIDAK boleh menampilkan TP Fisika (55)!
+        let r_list = http_call(
+            &addr,
+            Method::GET,
+            "/api/v1/kurmer/tp",
+            Some(&guru.session_id),
+            None,
+            None,
+        )
+        .await;
+        if r_list.status != 200 {
+            return Err(format!("GET /kurmer/tp guru gagal: {} {}", r_list.status, r_list.body));
+        }
+        let j: Value = serde_json::from_str(&r_list.body).unwrap();
+        let mapels = j["data"]["mapel_list"].as_array().ok_or("mapel_list kosong")?;
+        if mapels.len() != 1 || mapels[0]["id_mapel"].as_i64() != Some(48) {
+            return Err(format!(
+                "mapel_list guru Philipus seharusnya hanya id_mapel=48 (Sejarah Indonesia), dapat: {}",
+                j["data"]["mapel_list"]
+            ));
+        }
+        let tps = j["data"]["tp_list"].as_array().ok_or("tp_list bukan array")?;
+        if tps.iter().any(|tp| tp["id_mapel"].as_i64() != Some(48)) {
+            return Err(format!(
+                "tp_list guru Philipus membocorkan TP mapel lain: {}",
+                j["data"]["tp_list"]
+            ));
+        }
+
+        // 2. Guru mencoba query bypass ?id_mapel=55 (Fisika) -> WAJIB kosong!
+        let r_bypass = http_call(
+            &addr,
+            Method::GET,
+            "/api/v1/kurmer/tp?id_mapel=55",
+            Some(&guru.session_id),
+            None,
+            None,
+        )
+        .await;
+        let jb: Value = serde_json::from_str(&r_bypass.body).unwrap();
+        if !jb["data"]["tp_list"].as_array().map(|a| a.is_empty()).unwrap_or(false) {
+            return Err(format!("Bypass ?id_mapel=55 membocorkan TP Fisika: {}", r_bypass.body));
+        }
+
+        // 3. Guru mencoba POST TP untuk Fisika (55) -> WAJIB 403 Forbidden!
+        let bad_post = serde_json::json!({
+            "id_mapel": 55,
+            "level_kelas": "12",
+            "fase": "F",
+            "kode_tp": "__FORBIDDEN_FIS__",
+            "deskripsi_tp": "Percobaan tambah TP mapel lain",
+            "kktp_min": 75.0
+        })
+        .to_string();
+        let r_bad = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/kurmer/tp",
+            Some(&guru.session_id),
+            Some(&guru.csrf_token),
+            Some(&bad_post),
+        )
+        .await;
+        if r_bad.status != 403 {
+            return Err(format!(
+                "POST TP mapel lain oleh guru harus 403 Forbidden, dapat {} {}",
+                r_bad.status, r_bad.body
+            ));
+        }
+
+        // 4. Guru mencoba DELETE TP Fisika (#4) -> WAJIB 403 Forbidden!
+        let r_del_bad = http_call(
+            &addr,
+            Method::DELETE,
+            "/api/v1/kurmer/tp/4",
+            Some(&guru.session_id),
+            Some(&guru.csrf_token),
+            None,
+        )
+        .await;
+        if r_del_bad.status != 403 {
+            return Err(format!(
+                "DELETE TP Fisika oleh guru Sejarah harus 403 Forbidden, dapat {} {}",
+                r_del_bad.status, r_del_bad.body
+            ));
+        }
+
+        // 5. Guru menambah TP untuk mapelnya sendiri (Sejarah Indonesia, 48) -> WAJIB 200 OK & tampil di GET!
+        let ok_post = serde_json::json!({
+            "id_mapel": 48,
+            "level_kelas": "12",
+            "fase": "F",
+            "kode_tp": "SEJ.F.TEST99",
+            "deskripsi_tp": "Menganalisis dinamika diplomasi Indonesia pasca kemerdekaan",
+            "kktp_min": 75.0
+        })
+        .to_string();
+        let r_ok = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/kurmer/tp",
+            Some(&guru.session_id),
+            Some(&guru.csrf_token),
+            Some(&ok_post),
+        )
+        .await;
+        if r_ok.status != 200 {
+            return Err(format!("POST TP Sejarah sendiri gagal: {} {}", r_ok.status, r_ok.body));
+        }
+        let okj: Value = serde_json::from_str(&r_ok.body).unwrap();
+        let new_id = okj["data"].as_i64().ok_or("id_tp baru kosong")? as i32;
+        created_tp_id = Some(new_id);
+
+        let r_list2 = http_call(
+            &addr,
+            Method::GET,
+            "/api/v1/kurmer/tp",
+            Some(&guru.session_id),
+            None,
+            None,
+        )
+        .await;
+        let j2: Value = serde_json::from_str(&r_list2.body).unwrap();
+        let has_sej = j2["data"]["tp_list"]
+            .as_array()
+            .map(|a| a.iter().any(|x| x["id_tp_kurmer"].as_i64() == Some(new_id as i64)))
+            .unwrap_or(false);
+        if !has_sej {
+            return Err(format!("TP Sejarah yang baru dibuat tidak muncul di list guru: {}", r_list2.body));
+        }
+
+        // 6. Guru menghapus TP miliknya sendiri -> WAJIB 200 OK!
+        let r_del_ok = http_call(
+            &addr,
+            Method::DELETE,
+            &format!("/api/v1/kurmer/tp/{new_id}"),
+            Some(&guru.session_id),
+            Some(&guru.csrf_token),
+            None,
+        )
+        .await;
+        if r_del_ok.status != 200 {
+            return Err(format!("DELETE TP sendiri gagal: {} {}", r_del_ok.status, r_del_ok.body));
+        }
+        created_tp_id = None;
+
+        // 7. Admin tetap dapat melihat seluruh mapel (> 10) dan TP Fisika
+        let r_adm = http_call(
+            &addr,
+            Method::GET,
+            "/api/v1/kurmer/tp",
+            Some(&admin.session_id),
+            None,
+            None,
+        )
+        .await;
+        let ja: Value = serde_json::from_str(&r_adm.body).unwrap();
+        if ja["data"]["mapel_list"].as_array().map(|a| a.len()).unwrap_or(0) < 10 {
+            return Err(format!("Admin harus melihat seluruh mapel, dapat: {}", r_adm.body));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    if let Some(tid) = created_tp_id {
+        let _ = sqlx::query("DELETE FROM kurmer_tujuan_pembelajaran WHERE id_tp_kurmer = ?")
+            .bind(tid)
+            .execute(&state.db)
+            .await;
+    }
+    let _ = sqlx::query("DELETE FROM log WHERE id_user = 91 AND description LIKE '%SEJ.F.TEST99%'")
+        .execute(&state.db)
+        .await;
+    destroy_session(&state, &guru.session_id).await;
+    destroy_session(&state, &admin.session_id).await;
+
+    if let Err(err) = res {
+        panic!("parity_kurmer_tp_teacher_subject_scoping FAILED: {err}");
+    }
+}

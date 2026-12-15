@@ -789,6 +789,9 @@ pub async fn get_bank_drafts_payload(
     let status = get_ai_provider_status(state).await?;
     let tp_payload = list_tp_kurmer(
         &state.db,
+        role,
+        user_id,
+        username,
         if mapel_id > 0 { Some(mapel_id) } else { None },
         None,
     )

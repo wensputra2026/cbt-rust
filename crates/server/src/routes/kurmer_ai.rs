@@ -34,10 +34,13 @@ pub struct TpListQuery {
 pub async fn get_tp_kurmer(
     State(state): State<Arc<AppState>>,
     Query(q): Query<TpListQuery>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdminOrGuru(sess): RequireAdminOrGuru,
 ) -> AppResult<Json<ApiResponse<TpKurmerPayload>>> {
     let data = kurmer_repo::list_tp_kurmer(
         &state.db,
+        sess.role,
+        sess.user_id,
+        &sess.username,
         q.id_mapel,
         q.level_kelas.as_deref(),
     )
@@ -52,7 +55,14 @@ pub async fn post_save_tp_kurmer(
     Json(req): Json<SaveTpKurmerRequest>,
 ) -> AppResult<Json<ApiResponse<i32>>> {
     req.validate()?;
-    let id = kurmer_repo::save_tp_kurmer(&state.db, sess.user_id, &req).await?;
+    let id = kurmer_repo::save_tp_kurmer(
+        &state.db,
+        sess.role,
+        sess.user_id,
+        &sess.username,
+        &req,
+    )
+    .await?;
     auth_repo::save_activity_log(
         &state.db,
         sess.user_id,
@@ -72,9 +82,16 @@ pub async fn post_save_tp_kurmer(
 pub async fn delete_tp_kurmer(
     State(state): State<Arc<AppState>>,
     Path(id_tp_kurmer): Path<i32>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdminOrGuru(sess): RequireAdminOrGuru,
 ) -> AppResult<Json<ApiResponse<()>>> {
-    kurmer_repo::delete_tp_kurmer(&state.db, id_tp_kurmer).await?;
+    kurmer_repo::delete_tp_kurmer(
+        &state.db,
+        sess.role,
+        sess.user_id,
+        &sess.username,
+        id_tp_kurmer,
+    )
+    .await?;
     Ok(Json(ApiResponse::ok(
         (),
         "Tujuan Pembelajaran berhasil dihapus.",

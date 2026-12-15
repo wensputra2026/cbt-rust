@@ -16,8 +16,92 @@ use std::collections::HashMap;
 
 // === 1. MASTER TUJUAN PEMBELAJARAN (TP) KURIKULUM MERDEKA ===
 
+/// Mengembalikan daftar `id_mapel` yang diampu oleh guru pada periode aktif
+/// (gabungan `jabatan_guru.mapel_kelas` dan `cbt_bank_soal.bank_mapel_id` milik guru tersebut).
+pub async fn resolve_guru_assigned_mapel_ids(
+    pool: &MySqlPool,
+    id_guru: i32,
+    id_tp: i32,
+    id_smt: i32,
+) -> AppResult<Vec<i32>> {
+    let mut set = std::collections::BTreeSet::<i32>::new();
+
+    let jg_rows = sqlx::query(
+        "SELECT COALESCE(mapel_kelas, '') AS mapel_kelas
+         FROM jabatan_guru
+         WHERE id_guru = ? AND id_tp = ? AND id_smt = ?",
+    )
+    .bind(id_guru)
+    .bind(id_tp)
+    .bind(id_smt)
+    .fetch_all(pool)
+    .await?;
+
+    for r in jg_rows {
+        let raw = get_str(&r, "mapel_kelas");
+        if let Some(val) = parse_json_or_php_serialized(&raw) {
+            if let Some(arr) = val.as_array() {
+                for item in arr {
+                    if let Some(mid) = item.get("id_mapel").and_then(|v| {
+                        v.as_i64()
+                            .map(|n| n as i32)
+                            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i32>().ok()))
+                    }) {
+                        if mid > 0 {
+                            set.insert(mid);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let bank_rows = sqlx::query(
+        "SELECT DISTINCT bank_mapel_id
+         FROM cbt_bank_soal
+         WHERE bank_guru_id = ? AND id_tp = ? AND id_smt = ?
+           AND bank_mapel_id IS NOT NULL AND bank_mapel_id > 0",
+    )
+    .bind(id_guru)
+    .bind(id_tp)
+    .bind(id_smt)
+    .fetch_all(pool)
+    .await?;
+
+    for r in bank_rows {
+        if let Some(mid) = get_opt_i32(&r, "bank_mapel_id") {
+            if mid > 0 {
+                set.insert(mid);
+            }
+        }
+    }
+
+    Ok(set.into_iter().collect())
+}
+
+async fn resolve_allowed_mapels_for_actor(
+    pool: &MySqlPool,
+    role: UserRole,
+    user_id: u32,
+    username: &str,
+    id_tp: i32,
+    id_smt: i32,
+) -> AppResult<Option<Vec<i32>>> {
+    if role != UserRole::Guru {
+        return Ok(None);
+    }
+    let Some(gid) = resolve_guru_id_for_user(pool, user_id, username).await? else {
+        return Ok(Some(vec![]));
+    };
+    let ids = resolve_guru_assigned_mapel_ids(pool, gid, id_tp, id_smt).await?;
+    Ok(Some(ids))
+}
+
 pub async fn list_tp_kurmer(
     pool: &MySqlPool,
+    role: UserRole,
+    user_id: u32,
+    username: &str,
     id_mapel: Option<i32>,
     level_kelas: Option<&str>,
 ) -> AppResult<TpKurmerPayload> {
@@ -27,26 +111,51 @@ pub async fn list_tp_kurmer(
     let mf = id_mapel.unwrap_or(0);
     let lf = level_kelas.unwrap_or("").trim();
 
-    let rows = sqlx::query(
+    let allowed =
+        resolve_allowed_mapels_for_actor(pool, role, user_id, username, period.id_tp, period.id_smt)
+            .await?;
+
+    let mut mapel_list = get_datamapel(pool).await?.mapel_list;
+    if let Some(ref allowed_ids) = allowed {
+        mapel_list.retain(|m| allowed_ids.contains(&m.id_mapel));
+        if allowed_ids.is_empty() || (mf > 0 && !allowed_ids.contains(&mf)) {
+            return Ok(TpKurmerPayload {
+                tp_list: vec![],
+                mapel_list,
+            });
+        }
+    }
+
+    let mut qb: QueryBuilder<MySql> = QueryBuilder::new(
         "SELECT tp.id_tp_kurmer, tp.id_mapel, COALESCE(m.nama_mapel, '-') AS nama_mapel,
                 tp.level_kelas, tp.fase, tp.id_tahun, tp.id_smt, tp.kode_tp, tp.deskripsi_tp,
                 CAST(tp.kktp_min AS DOUBLE) AS kktp_min, tp.aktif,
                 (SELECT COUNT(*) FROM cbt_soal_kurmer_meta sm WHERE sm.id_tp_kurmer = tp.id_tp_kurmer) AS jml_soal
          FROM kurmer_tujuan_pembelajaran tp
          LEFT JOIN master_mapel m ON m.id_mapel = tp.id_mapel
-         WHERE tp.id_tahun = ? AND tp.id_smt = ?
-           AND (? = 0 OR tp.id_mapel = ?)
-           AND (? = '' OR tp.level_kelas = ?)
-         ORDER BY m.nama_mapel ASC, tp.level_kelas ASC, tp.kode_tp ASC",
-    )
-    .bind(period.id_tp)
-    .bind(period.id_smt)
-    .bind(mf)
-    .bind(mf)
-    .bind(lf)
-    .bind(lf)
-    .fetch_all(pool)
-    .await?;
+         WHERE tp.id_tahun = ",
+    );
+    qb.push_bind(period.id_tp);
+    qb.push(" AND tp.id_smt = ");
+    qb.push_bind(period.id_smt);
+    if mf > 0 {
+        qb.push(" AND tp.id_mapel = ");
+        qb.push_bind(mf);
+    } else if let Some(ref allowed_ids) = allowed {
+        qb.push(" AND tp.id_mapel IN (");
+        let mut sep = qb.separated(", ");
+        for mid in allowed_ids {
+            sep.push_bind(*mid);
+        }
+        qb.push(")");
+    }
+    if !lf.is_empty() {
+        qb.push(" AND tp.level_kelas = ");
+        qb.push_bind(lf);
+    }
+    qb.push(" ORDER BY m.nama_mapel ASC, tp.level_kelas ASC, tp.kode_tp ASC");
+
+    let rows = qb.build().fetch_all(pool).await?;
 
     let tp_list = rows
         .into_iter()
@@ -66,16 +175,17 @@ pub async fn list_tp_kurmer(
         })
         .collect();
 
-    let mapel_payload = get_datamapel(pool).await?;
     Ok(TpKurmerPayload {
         tp_list,
-        mapel_list: mapel_payload.mapel_list,
+        mapel_list,
     })
 }
 
 pub async fn save_tp_kurmer(
     pool: &MySqlPool,
+    role: UserRole,
     user_id: u32,
+    username: &str,
     req: &SaveTpKurmerRequest,
 ) -> AppResult<i32> {
     let period = get_active_period(pool)
@@ -84,11 +194,39 @@ pub async fn save_tp_kurmer(
     if req.id_mapel <= 0 {
         return Err(AppError::BadRequest("Mata pelajaran wajib dipilih.".into()));
     }
+    let allowed =
+        resolve_allowed_mapels_for_actor(pool, role, user_id, username, period.id_tp, period.id_smt)
+            .await?;
+    if let Some(ref allowed_ids) = allowed {
+        if !allowed_ids.contains(&req.id_mapel) {
+            return Err(AppError::Forbidden(
+                "Anda hanya dapat mengelola Tujuan Pembelajaran untuk mata pelajaran yang Anda ampu."
+                    .into(),
+            ));
+        }
+    }
     let kktp = req.kktp_min.unwrap_or(75.0).clamp(0.0, 100.0);
     let aktif = if req.aktif.unwrap_or(true) { 1i8 } else { 0i8 };
     let kode = req.kode_tp.trim().to_ascii_uppercase();
 
     if let Some(id) = req.id_tp_kurmer.filter(|&x| x > 0) {
+        if let Some(ref allowed_ids) = allowed {
+            let existing: Option<(i32,)> = sqlx::query_as(
+                "SELECT id_mapel FROM kurmer_tujuan_pembelajaran WHERE id_tp_kurmer = ? LIMIT 1",
+            )
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+            let Some((existing_mapel,)) = existing else {
+                return Err(AppError::NotFound("Tujuan Pembelajaran tidak ditemukan.".into()));
+            };
+            if !allowed_ids.contains(&existing_mapel) {
+                return Err(AppError::Forbidden(
+                    "Anda tidak berhak mengubah Tujuan Pembelajaran milik mata pelajaran lain."
+                        .into(),
+                ));
+            }
+        }
         let dup: (i64,) = sqlx::query_as(
             "SELECT COUNT(*) FROM kurmer_tujuan_pembelajaran
              WHERE id_mapel = ? AND id_tahun = ? AND id_smt = ? AND kode_tp = ? AND id_tp_kurmer <> ?",
@@ -159,7 +297,36 @@ pub async fn save_tp_kurmer(
     }
 }
 
-pub async fn delete_tp_kurmer(pool: &MySqlPool, id_tp_kurmer: i32) -> AppResult<()> {
+pub async fn delete_tp_kurmer(
+    pool: &MySqlPool,
+    role: UserRole,
+    user_id: u32,
+    username: &str,
+    id_tp_kurmer: i32,
+) -> AppResult<()> {
+    let period = get_active_period(pool)
+        .await?
+        .ok_or_else(|| AppError::BadRequest("Periode aktif belum diatur.".into()))?;
+    if let Some(allowed_ids) =
+        resolve_allowed_mapels_for_actor(pool, role, user_id, username, period.id_tp, period.id_smt)
+            .await?
+    {
+        let existing: Option<(i32,)> = sqlx::query_as(
+            "SELECT id_mapel FROM kurmer_tujuan_pembelajaran WHERE id_tp_kurmer = ? LIMIT 1",
+        )
+        .bind(id_tp_kurmer)
+        .fetch_optional(pool)
+        .await?;
+        let Some((existing_mapel,)) = existing else {
+            return Err(AppError::NotFound("Tujuan Pembelajaran tidak ditemukan.".into()));
+        };
+        if !allowed_ids.contains(&existing_mapel) {
+            return Err(AppError::Forbidden(
+                "Anda tidak berhak menghapus Tujuan Pembelajaran milik mata pelajaran lain.".into(),
+            ));
+        }
+    }
+
     let mut tx = pool.begin().await?;
     sqlx::query("UPDATE cbt_soal_kurmer_meta SET id_tp_kurmer = NULL WHERE id_tp_kurmer = ?")
         .bind(id_tp_kurmer)
