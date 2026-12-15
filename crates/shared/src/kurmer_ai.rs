@@ -43,6 +43,39 @@ pub struct TpKurmerPayload {
     pub mapel_list: Vec<MapelItem>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct GenerateAiTpRequest {
+    pub id_mapel: i32,
+    #[validate(length(min = 1, max = 10, message = "Tingkat kelas wajib dipilih"))]
+    pub level_kelas: String,
+    #[validate(length(min = 1, max = 5, message = "Fase wajib dipilih (mis. E atau F)"))]
+    pub fase: String,
+    #[serde(default)]
+    pub topik_atau_cp: String,
+    pub jumlah_tp: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AiTpDraftItem {
+    pub kode_tp: String,
+    pub deskripsi_tp: String,
+    pub kktp_min: f64,
+    #[serde(default)]
+    pub alasan_singkat: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchSaveTpRequest {
+    pub items: Vec<SaveTpKurmerRequest>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchSaveTpResult {
+    pub saved_count: usize,
+    pub skipped_duplicates: Vec<String>,
+    pub created_ids: Vec<i32>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SoalKurmerMetaDto {
     pub id_soal: i32,

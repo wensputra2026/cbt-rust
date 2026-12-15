@@ -6,8 +6,9 @@ use crate::db::{get_f64, get_i32, get_i64, get_opt_f64, get_opt_i32, get_opt_str
 use crate::error::{AppError, AppResult};
 use cbt_shared::auth::UserRole;
 use cbt_shared::kurmer_ai::{
-    RekapTpPayload, SaveItemOverrideRequest, SaveTpKurmerRequest, SiswaRekapTpRow, SiswaTpScore,
-    TpColumnSummary, TpKurmerPayload, TujuanPembelajaranItem,
+    BatchSaveTpRequest, BatchSaveTpResult, RekapTpPayload, SaveItemOverrideRequest,
+    SaveTpKurmerRequest, SiswaRekapTpRow, SiswaTpScore, TpColumnSummary, TpKurmerPayload,
+    TujuanPembelajaranItem,
 };
 use cbt_shared::legacy_codec::parse_json_or_php_serialized;
 use serde_json::{json, Value};
@@ -342,6 +343,44 @@ pub async fn delete_tp_kurmer(
         .await?;
     tx.commit().await?;
     Ok(())
+}
+
+pub async fn save_tp_kurmer_batch(
+    pool: &MySqlPool,
+    role: UserRole,
+    user_id: u32,
+    username: &str,
+    req: &BatchSaveTpRequest,
+) -> AppResult<BatchSaveTpResult> {
+    if req.items.is_empty() {
+        return Err(AppError::BadRequest(
+            "Pilih minimal 1 Tujuan Pembelajaran untuk disimpan.".into(),
+        ));
+    }
+    if req.items.len() > 25 {
+        return Err(AppError::BadRequest(
+            "Maksimal 25 Tujuan Pembelajaran dalam satu kali simpan paket.".into(),
+        ));
+    }
+
+    let mut created_ids = Vec::new();
+    let mut skipped_duplicates = Vec::new();
+
+    for item in &req.items {
+        match save_tp_kurmer(pool, role, user_id, username, item).await {
+            Ok(id) => created_ids.push(id),
+            Err(AppError::Conflict(_)) => {
+                skipped_duplicates.push(item.kode_tp.trim().to_ascii_uppercase());
+            }
+            Err(other) => return Err(other),
+        }
+    }
+
+    Ok(BatchSaveTpResult {
+        saved_count: created_ids.len(),
+        skipped_duplicates,
+        created_ids,
+    })
 }
 
 // === 2. META SOAL KURIKULUM MERDEKA (`cbt_soal_kurmer_meta`) ===

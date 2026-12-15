@@ -1,6 +1,7 @@
 use crate::ai::generator::{
-    approve_drafts_to_bank, approve_single_draft_by_id, delete_draft, generate_drafts_for_bank,
-    generate_single_preview_for_editor, get_bank_drafts_payload, update_draft,
+    approve_drafts_to_bank, approve_single_draft_by_id, delete_draft, generate_ai_tp_drafts,
+    generate_drafts_for_bank, generate_single_preview_for_editor, get_bank_drafts_payload,
+    update_draft,
 };
 use crate::ai::llm_client::get_ai_provider_status;
 use crate::auth::middleware::{extract_client_ip, extract_user_agent, RequireAdminOrGuru};
@@ -15,9 +16,10 @@ use axum::Json;
 use cbt_shared::api::ApiResponse;
 use cbt_shared::auth::UserRole;
 use cbt_shared::kurmer_ai::{
-    AiBankDraftsPayload, AiProviderStatus, AiQuestionDraftItem, ApproveDraftResult,
-    GenerateAiQuestionsRequest, RekapTpPayload, SaveItemOverrideRequest, SaveTpKurmerRequest,
-    TpKurmerPayload, TriggerAiGradeRequest, TriggerAiGradeResult, UpdateAiDraftRequest,
+    AiBankDraftsPayload, AiProviderStatus, AiQuestionDraftItem, AiTpDraftItem, ApproveDraftResult,
+    BatchSaveTpRequest, BatchSaveTpResult, GenerateAiQuestionsRequest, GenerateAiTpRequest,
+    RekapTpPayload, SaveItemOverrideRequest, SaveTpKurmerRequest, TpKurmerPayload,
+    TriggerAiGradeRequest, TriggerAiGradeResult, UpdateAiDraftRequest,
 };
 use serde::Deserialize;
 use std::sync::Arc;
@@ -96,6 +98,79 @@ pub async fn delete_tp_kurmer(
         (),
         "Tujuan Pembelajaran berhasil dihapus.",
     )))
+}
+
+pub async fn post_generate_ai_tp(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    RequireAdminOrGuru(sess): RequireAdminOrGuru,
+    Json(req): Json<GenerateAiTpRequest>,
+) -> AppResult<Json<ApiResponse<Vec<AiTpDraftItem>>>> {
+    req.validate()?;
+    let drafts =
+        generate_ai_tp_drafts(&state, sess.role, sess.user_id, &sess.username, &req).await?;
+    auth_repo::save_activity_log(
+        &state.db,
+        sess.user_id,
+        sess.role,
+        4,
+        &format!(
+            "AI menyusun {} draf TP Kurikulum Merdeka (mapel #{}, kelas {})",
+            drafts.len(),
+            req.id_mapel,
+            req.level_kelas.trim()
+        ),
+        &extract_client_ip(&headers),
+        &extract_user_agent(&headers),
+    )
+    .await;
+    Ok(Json(ApiResponse::ok(
+        drafts,
+        "Draf Tujuan Pembelajaran dari AI siap ditinjau. Periksa/edit terlebih dahulu sebelum disimpan.",
+    )))
+}
+
+pub async fn post_batch_save_tp_kurmer(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    RequireAdminOrGuru(sess): RequireAdminOrGuru,
+    Json(req): Json<BatchSaveTpRequest>,
+) -> AppResult<Json<ApiResponse<BatchSaveTpResult>>> {
+    for item in &req.items {
+        item.validate()?;
+    }
+    let res = kurmer_repo::save_tp_kurmer_batch(
+        &state.db,
+        sess.role,
+        sess.user_id,
+        &sess.username,
+        &req,
+    )
+    .await?;
+    auth_repo::save_activity_log(
+        &state.db,
+        sess.user_id,
+        sess.role,
+        4,
+        &format!("Menyimpan paket {} TP Kurikulum Merdeka", res.saved_count),
+        &extract_client_ip(&headers),
+        &extract_user_agent(&headers),
+    )
+    .await;
+    let msg = if res.skipped_duplicates.is_empty() {
+        format!(
+            "{} Tujuan Pembelajaran berhasil disimpan.",
+            res.saved_count
+        )
+    } else {
+        format!(
+            "{} TP disimpan; {} kode dilewati karena sudah ada ({}).",
+            res.saved_count,
+            res.skipped_duplicates.len(),
+            res.skipped_duplicates.join(", ")
+        )
+    };
+    Ok(Json(ApiResponse::ok(res, msg)))
 }
 
 // === 2. REKAP CAPAIAN PER TP (e-RAPOR KURIKULUM MERDEKA) ===

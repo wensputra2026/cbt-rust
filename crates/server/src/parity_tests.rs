@@ -3037,3 +3037,169 @@ async fn parity_kurmer_tp_teacher_subject_scoping() {
         panic!("parity_kurmer_tp_teacher_subject_scoping FAILED: {err}");
     }
 }
+
+#[tokio::test]
+async fn parity_kurmer_tp_ai_generator_and_batch_save() {
+    let (addr, state) = boot_test_server().await;
+    let guru = create_session(
+        &state,
+        91,
+        "philipusriwumbawo@gmail.com".into(),
+        UserRole::Guru,
+    )
+    .await;
+    let mut created_ids: Vec<i32> = Vec::new();
+
+    let res: Result<(), String> = async {
+        // 1. RBAC: Guru Sejarah (48) TIDAK boleh generate TP AI untuk Fisika (55) -> 403 Forbidden!
+        let bad_ai = serde_json::json!({
+            "id_mapel": 55,
+            "level_kelas": "12",
+            "fase": "F",
+            "topik_atau_cp": "Hukum Newton",
+            "jumlah_tp": 1
+        })
+        .to_string();
+        let r_bad = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/kurmer/tp/ai-generate",
+            Some(&guru.session_id),
+            Some(&guru.csrf_token),
+            Some(&bad_ai),
+        )
+        .await;
+        if r_bad.status != 403 {
+            return Err(format!(
+                "AI TP generate mapel lain harus 403 Forbidden, dapat {} {}",
+                r_bad.status, r_bad.body
+            ));
+        }
+
+        // 2. Live AI Generate Paket 2 TP untuk Sejarah Indonesia (48) Kelas 12 Fase F
+        let count_before: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM kurmer_tujuan_pembelajaran WHERE id_mapel = 48",
+        )
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+
+        let ok_ai = serde_json::json!({
+            "id_mapel": 48,
+            "level_kelas": "12",
+            "fase": "F",
+            "topik_atau_cp": "Bab 1 Perjuangan Diplomasi Mempertahankan Kemerdekaan; Bab 2 Konferensi Asia Afrika 1955",
+            "jumlah_tp": 2
+        })
+        .to_string();
+        let r_ai = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/kurmer/tp/ai-generate",
+            Some(&guru.session_id),
+            Some(&guru.csrf_token),
+            Some(&ok_ai),
+        )
+        .await;
+        if r_ai.status != 200 {
+            return Err(format!("AI TP generate live gagal: {} {}", r_ai.status, r_ai.body));
+        }
+        let aj: Value = serde_json::from_str(&r_ai.body).unwrap();
+        let drafts = aj["data"].as_array().ok_or("drafts AI TP bukan array")?;
+        if drafts.len() != 2 {
+            return Err(format!("Seharusnya 2 draf TP, dapat {}: {}", drafts.len(), r_ai.body));
+        }
+        println!("LIVE GEMINI TP DRAFTS: {}", serde_json::to_string_pretty(&aj["data"]).unwrap());
+
+        // Pastikan TIDAK langsung ditulis ke database sebelum disetujui guru!
+        let count_after_ai: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM kurmer_tujuan_pembelajaran WHERE id_mapel = 48",
+        )
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        if count_after_ai.0 != count_before.0 {
+            return Err("AI TP generate menulis langsung ke DB tanpa persetujuan guru!".into());
+        }
+
+        // 3. Guru menyetujui & menyimpan paket 2 TP lewat /api/v1/kurmer/tp/batch
+        let batch_items: Vec<Value> = drafts
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let desc = d["deskripsi_tp"].as_str().unwrap_or("").trim();
+                serde_json::json!({
+                    "id_mapel": 48,
+                    "level_kelas": "12",
+                    "fase": "F",
+                    "kode_tp": format!("SEJ.AI.T{}", i + 1),
+                    "deskripsi_tp": desc,
+                    "kktp_min": d["kktp_min"].as_f64().unwrap_or(75.0),
+                    "aktif": true
+                })
+            })
+            .collect();
+        let batch_body = serde_json::json!({ "items": batch_items }).to_string();
+        let r_save = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/kurmer/tp/batch",
+            Some(&guru.session_id),
+            Some(&guru.csrf_token),
+            Some(&batch_body),
+        )
+        .await;
+        if r_save.status != 200 {
+            return Err(format!("Batch save TP gagal: {} {}", r_save.status, r_save.body));
+        }
+        let sj: Value = serde_json::from_str(&r_save.body).unwrap();
+        if sj["data"]["saved_count"].as_u64() != Some(2) {
+            return Err(format!("saved_count seharusnya 2, dapat: {}", r_save.body));
+        }
+        if let Some(ids) = sj["data"]["created_ids"].as_array() {
+            for id in ids {
+                if let Some(n) = id.as_i64() {
+                    created_ids.push(n as i32);
+                }
+            }
+        }
+
+        // 4. Ulangi batch save yang sama -> duplikat dilewati rapi (saved_count=0, skipped=2)
+        let r_dup = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/kurmer/tp/batch",
+            Some(&guru.session_id),
+            Some(&guru.csrf_token),
+            Some(&batch_body),
+        )
+        .await;
+        if r_dup.status != 200 {
+            return Err(format!("Retry batch duplikat gagal: {} {}", r_dup.status, r_dup.body));
+        }
+        let dj: Value = serde_json::from_str(&r_dup.body).unwrap();
+        if dj["data"]["saved_count"].as_u64() != Some(0)
+            || dj["data"]["skipped_duplicates"].as_array().map(|a| a.len()) != Some(2)
+        {
+            return Err(format!("Retry batch seharusnya skip 2 duplikat, dapat: {}", r_dup.body));
+        }
+
+        Ok(())
+    }
+    .await;
+
+    for tid in created_ids {
+        let _ = sqlx::query("DELETE FROM kurmer_tujuan_pembelajaran WHERE id_tp_kurmer = ?")
+            .bind(tid)
+            .execute(&state.db)
+            .await;
+    }
+    let _ = sqlx::query("DELETE FROM log WHERE id_user = 91 AND (description LIKE '%draf TP Kurikulum Merdeka%' OR description LIKE '%paket 2 TP%')")
+        .execute(&state.db)
+        .await;
+    destroy_session(&state, &guru.session_id).await;
+
+    if let Err(err) = res {
+        panic!("parity_kurmer_tp_ai_generator_and_batch_save FAILED: {err}");
+    }
+}

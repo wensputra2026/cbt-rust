@@ -244,6 +244,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/kurmer/tp",
             get(kurmer_ai::get_tp_kurmer).post(kurmer_ai::post_save_tp_kurmer),
         )
+        .route("/kurmer/tp/batch", post(kurmer_ai::post_batch_save_tp_kurmer))
+        .route("/kurmer/tp/ai-generate", post(kurmer_ai::post_generate_ai_tp))
         .route("/kurmer/tp/{id}", delete(kurmer_ai::delete_tp_kurmer))
         .route("/cbt/rekap-tp", get(kurmer_ai::get_rekap_tp))
         .route(

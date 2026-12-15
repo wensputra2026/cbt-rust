@@ -1,13 +1,16 @@
 use crate::ai::llm_client::{call_structured_llm, get_ai_provider_status};
-use crate::db::cbt_bank_repo::{refresh_bank_soal_status, verify_bank_write_access};
-use crate::db::kurmer_repo::list_tp_kurmer;
+use crate::db::auth_repo::get_active_period;
+use crate::db::cbt_bank_repo::{
+    refresh_bank_soal_status, resolve_guru_id_for_user, verify_bank_write_access,
+};
+use crate::db::kurmer_repo::{list_tp_kurmer, resolve_guru_assigned_mapel_ids};
 use crate::db::{get_f64, get_i32, get_i64, get_opt_i32, get_opt_str, get_str};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use cbt_shared::auth::UserRole;
 use cbt_shared::kurmer_ai::{
-    AiBankDraftsPayload, AiQuestionDraftItem, ApproveDraftResult, GenerateAiQuestionsRequest,
-    UpdateAiDraftRequest,
+    AiBankDraftsPayload, AiQuestionDraftItem, AiTpDraftItem, ApproveDraftResult,
+    GenerateAiQuestionsRequest, GenerateAiTpRequest, UpdateAiDraftRequest,
 };
 use chrono::Utc;
 use serde_json::{json, Value};
@@ -1045,6 +1048,270 @@ pub async fn approve_single_draft_by_id(
         .ok_or_else(|| AppError::NotFound("Draft soal AI tidak ditemukan.".into()))?;
     let bank_id = get_i32(&row, "bank_id");
     approve_drafts_to_bank(pool, role, user_id, username, bank_id, Some(id_draft)).await
+}
+
+/// Menormalisasi deskripsi TP agar sesuai gaya e-Rapor Kurikulum Merdeka:
+/// diawali kata kerja operasional huruf kecil tanpa pengulangan "Peserta didik mampu ...".
+fn normalize_tp_description_erapor(raw: &str) -> String {
+    let mut s = raw
+        .trim()
+        .replace('\n', " ")
+        .replace('\r', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let prefixes = [
+        "peserta didik mampu ",
+        "peserta didik dapat ",
+        "siswa mampu ",
+        "siswa dapat ",
+        "murid mampu ",
+        "murid dapat ",
+    ];
+    let low = s.to_ascii_lowercase();
+    for p in prefixes {
+        if low.starts_with(p) {
+            s = s[p.len()..].trim().to_string();
+            break;
+        }
+    }
+    let s = s.trim_end_matches('.').trim().to_string();
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) if first.is_uppercase() => {
+            format!("{}{}", first.to_lowercase(), chars.as_str())
+        }
+        _ => s,
+    }
+}
+
+fn derive_tp_prefix(kode_mapel: &str, nama_mapel: &str) -> String {
+    let src = if !kode_mapel.trim().is_empty() {
+        kode_mapel.trim()
+    } else {
+        nama_mapel.trim()
+    };
+    let clean: String = src
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if clean.len() >= 2 {
+        clean.chars().take(5).collect()
+    } else {
+        "TP".to_string()
+    }
+}
+
+fn build_tp_generator_schema() -> Value {
+    json!({
+        "type": "OBJECT",
+        "properties": {
+            "items": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "kode_tp": { "type": "STRING" },
+                        "deskripsi_tp": { "type": "STRING" },
+                        "kktp_min": { "type": "NUMBER" },
+                        "alasan_singkat": { "type": "STRING" }
+                    },
+                    "required": ["kode_tp", "deskripsi_tp", "kktp_min"]
+                }
+            }
+        },
+        "required": ["items"]
+    })
+}
+
+/// Menghasilkan 1 atau beberapa draf Tujuan Pembelajaran (TP) Kurikulum Merdeka memakai AI.
+/// TIDAK menulis langsung ke database — seluruh hasil wajib ditinjau & disimpan oleh guru.
+pub async fn generate_ai_tp_drafts(
+    state: &AppState,
+    role: UserRole,
+    user_id: u32,
+    username: &str,
+    req: &GenerateAiTpRequest,
+) -> AppResult<Vec<AiTpDraftItem>> {
+    if req.id_mapel <= 0 {
+        return Err(AppError::BadRequest("Mata pelajaran wajib dipilih.".into()));
+    }
+    let period = get_active_period(&state.db)
+        .await?
+        .ok_or_else(|| AppError::BadRequest("Periode aktif belum diatur.".into()))?;
+
+    if role == UserRole::Guru {
+        let Some(gid) = resolve_guru_id_for_user(&state.db, user_id, username).await? else {
+            return Err(AppError::Forbidden("Akun guru belum terhubung.".into()));
+        };
+        let allowed =
+            resolve_guru_assigned_mapel_ids(&state.db, gid, period.id_tp, period.id_smt).await?;
+        if !allowed.contains(&req.id_mapel) {
+            return Err(AppError::Forbidden(
+                "Anda hanya dapat membuat draf Tujuan Pembelajaran untuk mata pelajaran yang Anda ampu."
+                    .into(),
+            ));
+        }
+    }
+
+    let mapel_row = sqlx::query(
+        "SELECT COALESCE(nama_mapel, '') AS nama_mapel, COALESCE(kode, '') AS kode
+         FROM master_mapel WHERE id_mapel = ? LIMIT 1",
+    )
+    .bind(req.id_mapel)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Mata pelajaran tidak ditemukan.".into()))?;
+    let nama_mapel = get_str(&mapel_row, "nama_mapel");
+    let kode_mapel = get_str(&mapel_row, "kode");
+    let fase = req.fase.trim().to_ascii_uppercase();
+    let level = req.level_kelas.trim();
+    let count = req.jumlah_tp.clamp(1, 12);
+    let prefix = derive_tp_prefix(&kode_mapel, &nama_mapel);
+
+    let existing_rows = sqlx::query(
+        "SELECT kode_tp, deskripsi_tp
+         FROM kurmer_tujuan_pembelajaran
+         WHERE id_mapel = ? AND id_tahun = ? AND id_smt = ?
+         ORDER BY kode_tp ASC",
+    )
+    .bind(req.id_mapel)
+    .bind(period.id_tp)
+    .bind(period.id_smt)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut used_codes: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut existing_summary = Vec::new();
+    for r in &existing_rows {
+        let k = get_str(r, "kode_tp").trim().to_ascii_uppercase();
+        let d = get_str(r, "deskripsi_tp");
+        used_codes.insert(k.clone());
+        if existing_summary.len() < 15 {
+            existing_summary.push(format!("- {k}: {d}"));
+        }
+    }
+    let next_num = existing_rows.len() + 1;
+
+    let system_prompt = "Anda adalah pakar perancang Kurikulum Merdeka dan e-Rapor SMA/SMK/SMP Indonesia. \
+Tugas Anda merumuskan Tujuan Pembelajaran (TP) yang terukur, jelas, dan langsung siap dipakai pada e-Rapor. \
+Aturan ketat:\n\
+1. Output WAJIB JSON valid sesuai skema {\"items\": [...]}.\n\
+2. Setiap `deskripsi_tp` berupa 1 frasa/kalimat terukur Bahasa Indonesia baku, panjang 50–155 karakter, diawali kata kerja operasional (KKO) huruf kecil (contoh: 'menganalisis...', 'mengevaluasi...', 'menerapkan...', 'merancang...'), TANPA awalan 'Peserta didik mampu' atau 'Siswa dapat', dan TANPA titik di akhir, agar langsung rapi ketika digabung dengan kalimat e-Rapor ('Menunjukkan penguasaan yang baik dalam ...').\n\
+3. `kode_tp` unik mengikuti pola {PREFIX}.{FASE}.{NOMOR} (contoh: SEJ.F.1) dan tidak boleh duplikat dengan daftar TP yang sudah ada.\n\
+4. `kktp_min` angka realistis antara 70 hingga 80 (umumnya 75).\n\
+5. `alasan_singkat` 1 kalimat singkat menjelaskan lingkup materi/level kognitif TP tersebut.";
+
+    let topik = req.topik_atau_cp.trim();
+    let topik_ctx = if topik.is_empty() {
+        format!(
+            "Tidak ada topik khusus yang dimasukkan; pilihkan materi esensial Kurikulum Merdeka untuk mata pelajaran {nama_mapel} Kelas {level} Fase {fase} Semester {}.",
+            period.smt
+        )
+    } else {
+        format!("Topik / Materi / Capaian Pembelajaran (CP) dari guru:\n{topik}")
+    };
+    let existing_ctx = if existing_summary.is_empty() {
+        "Belum ada TP tersimpan untuk mapel ini pada semester aktif.".to_string()
+    } else {
+        format!(
+            "TP yang SUDAH ADA (jangan duplikasi kode maupun isi):\n{}",
+            existing_summary.join("\n")
+        )
+    };
+
+    let user_prompt = format!(
+        "Buat tepat {count} Tujuan Pembelajaran (TP) Kurikulum Merdeka.\n\
+Mata Pelajaran: {nama_mapel} (Kode: {kode_mapel})\n\
+Tingkat / Fase: Kelas {level} / Fase {fase}\n\
+Tahun Pelajaran / Semester: {} / {}\n\
+Saran awalan Kode TP mulai dari: {prefix}.{fase}.{next_num}\n\n\
+{topik_ctx}\n\n\
+{existing_ctx}",
+        period.tahun, period.smt
+    );
+
+    let schema = build_tp_generator_schema();
+    let model = state.config.ai_model_generator.clone();
+    let val = call_structured_llm(
+        state,
+        &model,
+        system_prompt,
+        &user_prompt,
+        &schema,
+        "kurmer_tp_generator",
+    )
+    .await?;
+
+    let raw_items = val
+        .get("items")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            AppError::Internal("Respon AI tidak mengandung array 'items' TP.".into())
+        })?;
+
+    let mut out = Vec::with_capacity(raw_items.len());
+    let mut seq = next_num;
+    for item in raw_items.iter().take(count as usize) {
+        let raw_desc = item
+            .get("deskripsi_tp")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let deskripsi_tp = normalize_tp_description_erapor(raw_desc);
+        if deskripsi_tp.len() < 5 {
+            continue;
+        }
+        let mut kode_tp = item
+            .get("kode_tp")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_ascii_uppercase()
+            .chars()
+            .take(30)
+            .collect::<String>();
+        if kode_tp.len() < 2 || used_codes.contains(&kode_tp) {
+            loop {
+                let candidate = format!("{prefix}.{fase}.{seq}");
+                seq += 1;
+                if !used_codes.contains(&candidate) {
+                    kode_tp = candidate;
+                    break;
+                }
+            }
+        }
+        used_codes.insert(kode_tp.clone());
+
+        let kktp_min = item
+            .get("kktp_min")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(75.0)
+            .clamp(50.0, 100.0)
+            .round();
+        let alasan_singkat = item
+            .get("alasan_singkat")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        out.push(AiTpDraftItem {
+            kode_tp,
+            deskripsi_tp,
+            kktp_min,
+            alasan_singkat,
+        });
+    }
+
+    if out.is_empty() {
+        return Err(AppError::BadRequest(
+            "AI tidak menghasilkan draf TP yang valid. Coba tambahkan topik/materi yang lebih spesifik."
+                .into(),
+        ));
+    }
+
+    Ok(out)
 }
 
 #[cfg(test)]

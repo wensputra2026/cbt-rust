@@ -2,7 +2,8 @@ use crate::api::{api_delete, api_get, api_post, api_post_empty, api_put};
 use crate::components::search_select::{SearchSelect, SelectOption};
 use crate::state::AppContext;
 use cbt_shared::kurmer_ai::{
-    AiBankDraftsPayload, AiQuestionDraftItem, ApproveDraftResult, GenerateAiQuestionsRequest,
+    AiBankDraftsPayload, AiQuestionDraftItem, AiTpDraftItem, ApproveDraftResult,
+    BatchSaveTpRequest, BatchSaveTpResult, GenerateAiQuestionsRequest, GenerateAiTpRequest,
     RekapTpPayload, SaveTpKurmerRequest, SyncPagePayload, SyncRequest, SyncRunResult,
     TpKurmerPayload, TujuanPembelajaranItem, UpdateAiDraftRequest,
 };
@@ -104,6 +105,16 @@ fn format_draft_kunci(jenis: i32, raw: &str) -> String {
 // 1. MASTER TUJUAN PEMBELAJARAN (TP) KURIKULUM MERDEKA (/kurmertp)
 // =========================================================================
 
+#[derive(Clone, Copy)]
+struct BatchTpRowSignals {
+    uid: usize,
+    selected: RwSignal<bool>,
+    kode_tp: RwSignal<String>,
+    deskripsi_tp: RwSignal<String>,
+    kktp_min: RwSignal<String>,
+    alasan_singkat: RwSignal<String>,
+}
+
 #[component]
 pub fn KurmerTpPage() -> impl IntoView {
     let ctx = expect_context::<AppContext>();
@@ -114,7 +125,7 @@ pub fn KurmerTpPage() -> impl IntoView {
     let loading = RwSignal::new(true);
     let msg = RwSignal::new(Option::<(bool, String)>::None);
 
-    // Modal state
+    // Modal 1: Tambah / Edit 1 TP (+ AI assist inline)
     let show_modal = RwSignal::new(false);
     let edit_id = RwSignal::new(Option::<i32>::None);
     let f_mapel = RwSignal::new(0i32);
@@ -123,7 +134,23 @@ pub fn KurmerTpPage() -> impl IntoView {
     let f_kode = RwSignal::new(String::new());
     let f_desc = RwSignal::new(String::new());
     let f_kktp = RwSignal::new("75".to_string());
+    let f_ai_topic = RwSignal::new(String::new());
+    let f_ai_busy = RwSignal::new(false);
+    let f_ai_note = RwSignal::new(Option::<(bool, String)>::None);
     let saving = RwSignal::new(false);
+
+    // Modal 2: Generate Paket TP 1 Semester (AI -> Review/Edit Guru -> Simpan Terpilih)
+    let show_batch_modal = RwSignal::new(false);
+    let b_mapel = RwSignal::new(0i32);
+    let b_level = RwSignal::new("10".to_string());
+    let b_fase = RwSignal::new("E".to_string());
+    let b_count = RwSignal::new("4".to_string());
+    let b_cp = RwSignal::new(String::new());
+    let b_generating = RwSignal::new(false);
+    let b_saving = RwSignal::new(false);
+    let b_msg = RwSignal::new(Option::<(bool, String)>::None);
+    let b_drafts = RwSignal::new(Vec::<BatchTpRowSignals>::new());
+    let b_uid_seq = RwSignal::new(1usize);
 
     Effect::new(move |_| {
         let _ = reload.get();
@@ -141,26 +168,46 @@ pub fn KurmerTpPage() -> impl IntoView {
         });
     });
 
+    let resolve_default_mapel = move || {
+        let cur = filter_mapel.get_untracked();
+        if cur > 0 {
+            cur
+        } else {
+            payload
+                .get_untracked()
+                .and_then(|p| (p.mapel_list.len() == 1).then(|| p.mapel_list[0].id_mapel))
+                .unwrap_or(0)
+        }
+    };
+
     let open_add = move |_| {
         edit_id.set(None);
-        let default_mapel = {
-            let cur = filter_mapel.get_untracked();
-            if cur > 0 {
-                cur
-            } else {
-                payload
-                    .get_untracked()
-                    .and_then(|p| (p.mapel_list.len() == 1).then(|| p.mapel_list[0].id_mapel))
-                    .unwrap_or(0)
-            }
-        };
-        f_mapel.set(default_mapel);
+        f_mapel.set(resolve_default_mapel());
         f_level.set("10".into());
         f_fase.set("E".into());
         f_kode.set(String::new());
         f_desc.set(String::new());
         f_kktp.set("75".into());
+        f_ai_topic.set(String::new());
+        f_ai_note.set(None);
         show_modal.set(true);
+    };
+
+    let open_batch_ai = move |_| {
+        b_mapel.set(resolve_default_mapel());
+        let lf = filter_level.get_untracked();
+        if !lf.is_empty() {
+            b_fase.set(if lf == "10" { "E".into() } else { "F".into() });
+            b_level.set(lf);
+        } else {
+            b_level.set("10".into());
+            b_fase.set("E".into());
+        }
+        b_count.set("4".into());
+        b_cp.set(String::new());
+        b_msg.set(None);
+        b_drafts.set(vec![]);
+        show_batch_modal.set(true);
     };
 
     let open_edit = move |item: TujuanPembelajaranItem| {
@@ -171,7 +218,162 @@ pub fn KurmerTpPage() -> impl IntoView {
         f_kode.set(item.kode_tp);
         f_desc.set(item.deskripsi_tp);
         f_kktp.set(format!("{:.0}", item.kktp_min));
+        f_ai_topic.set(String::new());
+        f_ai_note.set(None);
         show_modal.set(true);
+    };
+
+    let on_ai_assist_one = move |_| {
+        let mid = f_mapel.get_untracked();
+        if mid <= 0 {
+            f_ai_note.set(Some((false, "Pilih Mata Pelajaran terlebih dahulu.".into())));
+            return;
+        }
+        let req = GenerateAiTpRequest {
+            id_mapel: mid,
+            level_kelas: f_level.get_untracked(),
+            fase: f_fase.get_untracked(),
+            topik_atau_cp: f_ai_topic.get_untracked(),
+            jumlah_tp: 1,
+        };
+        let csrf = ctx.csrf_token();
+        f_ai_busy.set(true);
+        f_ai_note.set(None);
+        spawn_local(async move {
+            match api_post::<_, Vec<AiTpDraftItem>>(
+                "/api/v1/kurmer/tp/ai-generate",
+                &req,
+                csrf.as_deref(),
+            )
+            .await
+            {
+                Ok(res) if res.success => {
+                    if let Some(first) = res.data.and_then(|v| v.into_iter().next()) {
+                        if f_kode.get_untracked().trim().is_empty() {
+                            f_kode.set(first.kode_tp);
+                        }
+                        f_desc.set(first.deskripsi_tp);
+                        f_kktp.set(format!("{:.0}", first.kktp_min));
+                        let note = if first.alasan_singkat.trim().is_empty() {
+                            "Draf TP dari AI sudah diisi ke form. Silakan periksa/edit lalu klik Simpan TP.".to_string()
+                        } else {
+                            format!("Draf AI siap ditinjau ({}). Periksa/edit lalu klik Simpan TP.", first.alasan_singkat)
+                        };
+                        f_ai_note.set(Some((true, note)));
+                    } else {
+                        f_ai_note.set(Some((false, "AI tidak mengembalikan draf TP.".into())));
+                    }
+                }
+                Ok(res) => f_ai_note.set(Some((false, res.message))),
+                Err(e) => f_ai_note.set(Some((false, e))),
+            }
+            f_ai_busy.set(false);
+        });
+    };
+
+    let on_generate_batch_tp = move |_| {
+        let mid = b_mapel.get_untracked();
+        if mid <= 0 {
+            b_msg.set(Some((false, "Pilih Mata Pelajaran terlebih dahulu.".into())));
+            return;
+        }
+        let cnt = b_count.get_untracked().parse::<u8>().unwrap_or(4).clamp(2, 12);
+        let req = GenerateAiTpRequest {
+            id_mapel: mid,
+            level_kelas: b_level.get_untracked(),
+            fase: b_fase.get_untracked(),
+            topik_atau_cp: b_cp.get_untracked(),
+            jumlah_tp: cnt,
+        };
+        let csrf = ctx.csrf_token();
+        b_generating.set(true);
+        b_msg.set(None);
+        spawn_local(async move {
+            match api_post::<_, Vec<AiTpDraftItem>>(
+                "/api/v1/kurmer/tp/ai-generate",
+                &req,
+                csrf.as_deref(),
+            )
+            .await
+            {
+                Ok(res) if res.success => {
+                    let list = res.data.unwrap_or_default();
+                    let mut rows = Vec::with_capacity(list.len());
+                    for item in list {
+                        let uid = b_uid_seq.get_untracked();
+                        b_uid_seq.set(uid + 1);
+                        rows.push(BatchTpRowSignals {
+                            uid,
+                            selected: RwSignal::new(true),
+                            kode_tp: RwSignal::new(item.kode_tp),
+                            deskripsi_tp: RwSignal::new(item.deskripsi_tp),
+                            kktp_min: RwSignal::new(format!("{:.0}", item.kktp_min)),
+                            alasan_singkat: RwSignal::new(item.alasan_singkat),
+                        });
+                    }
+                    let n = rows.len();
+                    b_drafts.set(rows);
+                    b_msg.set(Some((
+                        true,
+                        format!("{n} draf TP berhasil disusun AI. Periksa, edit, atau batalkan centang sebelum menekan Simpan TP Terpilih."),
+                    )));
+                }
+                Ok(res) => b_msg.set(Some((false, res.message))),
+                Err(e) => b_msg.set(Some((false, e))),
+            }
+            b_generating.set(false);
+        });
+    };
+
+    let on_save_batch_tp = move |_| {
+        let mid = b_mapel.get_untracked();
+        let lvl = b_level.get_untracked();
+        let fs = b_fase.get_untracked();
+        let items: Vec<SaveTpKurmerRequest> = b_drafts
+            .get_untracked()
+            .into_iter()
+            .filter(|r| r.selected.get_untracked())
+            .map(|r| SaveTpKurmerRequest {
+                id_tp_kurmer: None,
+                id_mapel: mid,
+                level_kelas: lvl.clone(),
+                fase: fs.clone(),
+                kode_tp: r.kode_tp.get_untracked(),
+                deskripsi_tp: r.deskripsi_tp.get_untracked(),
+                kktp_min: Some(r.kktp_min.get_untracked().parse().unwrap_or(75.0)),
+                aktif: Some(true),
+            })
+            .collect();
+        if items.is_empty() {
+            b_msg.set(Some((false, "Centang minimal 1 draf TP yang ingin disimpan.".into())));
+            return;
+        }
+        let csrf = ctx.csrf_token();
+        b_saving.set(true);
+        b_msg.set(None);
+        spawn_local(async move {
+            let req = BatchSaveTpRequest { items };
+            match api_post::<_, BatchSaveTpResult>(
+                "/api/v1/kurmer/tp/batch",
+                &req,
+                csrf.as_deref(),
+            )
+            .await
+            {
+                Ok(res) => {
+                    if res.success {
+                        msg.set(Some((true, res.message)));
+                        show_batch_modal.set(false);
+                        b_drafts.set(vec![]);
+                        reload.update(|n| *n += 1);
+                    } else {
+                        b_msg.set(Some((false, res.message)));
+                    }
+                }
+                Err(e) => b_msg.set(Some((false, e))),
+            }
+            b_saving.set(false);
+        });
     };
 
     let on_save = move |ev: leptos::ev::SubmitEvent| {
@@ -207,7 +409,17 @@ pub fn KurmerTpPage() -> impl IntoView {
         <div class="card">
             <div class="card-header blue">
                 <span>"Tujuan Pembelajaran (TP) Kurikulum Merdeka"</span>
-                <button type="button" class="btn btn-sm btn-success" on:click=open_add>"+ Tambah TP"</button>
+                <div class="aksi-row">
+                    <button
+                        type="button"
+                        class="btn btn-sm btn-outline"
+                        style="background:#fff; color:#4f46e5; border-color:#c7d2fe;"
+                        on:click=open_batch_ai
+                    >
+                        "✨ Generate Paket TP (AI)"
+                    </button>
+                    <button type="button" class="btn btn-sm btn-success" on:click=open_add>"+ Tambah TP"</button>
+                </div>
             </div>
             <div class="card-body">
                 {move || msg.get().map(|(ok, m)| {
@@ -405,9 +617,39 @@ pub fn KurmerTpPage() -> impl IntoView {
                                         <input class="input" type="number" min="0" max="100" step="1" prop:value=move || f_kktp.get() on:input=move |ev| f_kktp.set(event_target_value(&ev)) />
                                     </div>
                                 </div>
+                                <div style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:10px; padding:0.75rem; display:grid; gap:0.5rem;">
+                                    <div style="font-size:0.8rem; font-weight:600; color:#4338ca;">
+                                        "✨ Bantu Susun Kode & Deskripsi TP dengan AI (Format e-Rapor)"
+                                    </div>
+                                    <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                                        <input
+                                            class="input"
+                                            style="flex:1; min-width:220px; background:#fff;"
+                                            placeholder="Topik / materi singkat (mis. Konferensi Asia Afrika — opsional)..."
+                                            prop:value=move || f_ai_topic.get()
+                                            on:input=move |ev| f_ai_topic.set(event_target_value(&ev))
+                                        />
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm btn-primary"
+                                            disabled=move || f_ai_busy.get()
+                                            on:click=on_ai_assist_one
+                                        >
+                                            {move || if f_ai_busy.get() { "Menyusun..." } else { "✨ Buat dengan AI" }}
+                                        </button>
+                                    </div>
+                                    {move || f_ai_note.get().map(|(ok, txt)| {
+                                        let style = if ok {
+                                            "font-size:0.78rem; color:#166534; background:#dcfce7; border-radius:6px; padding:0.4rem 0.6rem;"
+                                        } else {
+                                            "font-size:0.78rem; color:#991b1b; background:#fee2e2; border-radius:6px; padding:0.4rem 0.6rem;"
+                                        };
+                                        view! { <div style=style>{txt}</div> }
+                                    })}
+                                </div>
                                 <div class="form-group">
                                     <label>"Deskripsi Tujuan Pembelajaran"</label>
-                                    <textarea class="input" rows="4" required placeholder="Contoh: Peserta didik mampu menganalisis perubahan keanekaragaman hayati dan upaya pelestariannya..." prop:value=move || f_desc.get() on:input=move |ev| f_desc.set(event_target_value(&ev))></textarea>
+                                    <textarea class="input" rows="4" required placeholder="Contoh: menganalisis dinamika perjuangan diplomasi Indonesia dalam mempertahankan kemerdekaan..." prop:value=move || f_desc.get() on:input=move |ev| f_desc.set(event_target_value(&ev))></textarea>
                                 </div>
                             </div>
                             <div class="modal-foot">
@@ -420,6 +662,225 @@ pub fn KurmerTpPage() -> impl IntoView {
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            </Show>
+
+            <Show when=move || show_batch_modal.get()>
+                <div
+                    class="modal-overlay"
+                    on:click=move |ev| {
+                        if ev.target() == ev.current_target() {
+                            show_batch_modal.set(false);
+                        }
+                    }
+                >
+                    <div class="modal-box" style="max-width:860px; max-height:90vh; display:flex; flex-direction:column;">
+                        <div class="modal-head">
+                            <h3>"✨ Generate Paket Tujuan Pembelajaran 1 Semester (AI)"</h3>
+                            <button type="button" class="btn btn-sm btn-outline" on:click=move |ev| {
+                                ev.stop_propagation();
+                                show_batch_modal.set(false);
+                            }>"×"</button>
+                        </div>
+                        <div class="modal-body" style="display:grid; gap:0.85rem; overflow-y:auto;">
+                            {move || b_msg.get().map(|(ok, m)| {
+                                let cls = if ok { "alert alert-ok" } else { "alert alert-error" };
+                                view! {
+                                    <div class=cls style="margin:0; font-size:0.82rem; display:flex; justify-content:space-between; align-items:center;">
+                                        <span>{m}</span>
+                                        <button type="button" class="btn btn-sm btn-outline" on:click=move |_| b_msg.set(None)>"×"</button>
+                                    </div>
+                                }
+                            })}
+
+                            <div class="form-grid">
+                                <div class="form-group">
+                                    <label>"Mata Pelajaran"</label>
+                                    <SearchSelect
+                                        options=Signal::derive(move || {
+                                            let mut opts = vec![SelectOption::new("0", "-- Pilih Mata Pelajaran --")];
+                                            if let Some(p) = payload.get() {
+                                                opts.extend(p.mapel_list.into_iter().map(|m| {
+                                                    SelectOption::new(m.id_mapel.to_string(), format!("{} ({})", m.nama_mapel, m.kode))
+                                                }));
+                                            }
+                                            opts
+                                        })
+                                        value=Signal::derive(move || b_mapel.get().to_string())
+                                        on_change=Callback::new(move |v: String| b_mapel.set(v.parse().unwrap_or(0)))
+                                        placeholder="-- Pilih Mata Pelajaran --"
+                                        search_placeholder="Cari mapel..."
+                                    />
+                                </div>
+                                <div class="form-group">
+                                    <label>"Jumlah TP Dihasilkan"</label>
+                                    <SearchSelect
+                                        options=Signal::derive(|| vec![
+                                            SelectOption::new("3", "3 Tujuan Pembelajaran"),
+                                            SelectOption::new("4", "4 Tujuan Pembelajaran"),
+                                            SelectOption::new("5", "5 Tujuan Pembelajaran"),
+                                            SelectOption::new("6", "6 Tujuan Pembelajaran"),
+                                            SelectOption::new("8", "8 Tujuan Pembelajaran"),
+                                        ])
+                                        value=Signal::derive(move || b_count.get())
+                                        on_change=Callback::new(move |v: String| b_count.set(v))
+                                        placeholder="Pilih Jumlah TP"
+                                    />
+                                </div>
+                                <div class="form-group">
+                                    <label>"Tingkat Kelas"</label>
+                                    <SearchSelect
+                                        options=Signal::derive(|| vec![
+                                            SelectOption::new("10", "Kelas 10"),
+                                            SelectOption::new("11", "Kelas 11"),
+                                            SelectOption::new("12", "Kelas 12"),
+                                        ])
+                                        value=Signal::derive(move || b_level.get())
+                                        on_change=Callback::new(move |v: String| {
+                                            if v == "10" { b_fase.set("E".into()); } else { b_fase.set("F".into()); }
+                                            b_level.set(v);
+                                        })
+                                        placeholder="Pilih Tingkat"
+                                    />
+                                </div>
+                                <div class="form-group">
+                                    <label>"Fase Kurikulum Merdeka"</label>
+                                    <SearchSelect
+                                        options=Signal::derive(|| vec![
+                                            SelectOption::new("E", "Fase E (Kelas X)"),
+                                            SelectOption::new("F", "Fase F (Kelas XI–XII)"),
+                                            SelectOption::new("D", "Fase D (SMP)"),
+                                        ])
+                                        value=Signal::derive(move || b_fase.get())
+                                        on_change=Callback::new(move |v: String| b_fase.set(v))
+                                        placeholder="Pilih Fase"
+                                    />
+                                </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label>"Capaian Pembelajaran (CP) / Daftar Bab & Materi 1 Semester"</label>
+                                <textarea
+                                    class="input"
+                                    rows="3"
+                                    placeholder="Tempel teks CP atau daftar materi pokok semester ini (mis. Bab 1 Proklamasi & Pembentukan Negara, Bab 2 Perjuangan Diplomasi, Bab 3 Konferensi Asia Afrika, Bab 4 Demokrasi Liberal & Terpimpin). Boleh dikosongkan agar AI menyusun sesuai kurikulum standar."
+                                    prop:value=move || b_cp.get()
+                                    on:input=move |ev| b_cp.set(event_target_value(&ev))
+                                ></textarea>
+                            </div>
+
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                                <span style="font-size:0.78rem; color:var(--muted);">
+                                    "Hasil AI bersifat draf — guru wajib meninjau & mengedit sebelum disimpan ke daftar TP aktif."
+                                </span>
+                                <button
+                                    type="button"
+                                    class="btn btn-primary"
+                                    disabled=move || b_generating.get()
+                                    on:click=on_generate_batch_tp
+                                >
+                                    {move || if b_generating.get() { "AI sedang menyusun paket TP..." } else { "✨ Buat Draf Paket TP dengan AI" }}
+                                </button>
+                            </div>
+
+                            <Show when=move || !b_drafts.get().is_empty()>
+                                <div style="display:grid; gap:0.65rem; border-top:1px solid var(--border); padding-top:0.85rem;">
+                                    <div style="font-weight:600; font-size:0.86rem;">
+                                        "Pratinjau & Review Draf TP Hasil AI (dapat diedit langsung):"
+                                    </div>
+                                    <For
+                                        each=move || b_drafts.get()
+                                        key=|row| row.uid
+                                        children=move |row| {
+                                            let row_uid = row.uid;
+                                            view! {
+                                                <div style="border:1px solid #cbd5e1; border-radius:10px; padding:0.75rem; background:#f8fafc; display:grid; gap:0.55rem;">
+                                                    <div style="display:flex; gap:0.6rem; align-items:center; flex-wrap:wrap;">
+                                                        <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.82rem; font-weight:600; cursor:pointer;">
+                                                            <input
+                                                                type="checkbox"
+                                                                prop:checked=move || row.selected.get()
+                                                                on:change=move |ev| row.selected.set(event_target_checked(&ev))
+                                                            />
+                                                            "Simpan"
+                                                        </label>
+                                                        <input
+                                                            class="input"
+                                                            style="width:150px; background:#fff;"
+                                                            placeholder="Kode TP"
+                                                            prop:value=move || row.kode_tp.get()
+                                                            on:input=move |ev| row.kode_tp.set(event_target_value(&ev))
+                                                        />
+                                                        <div style="display:flex; align-items:center; gap:0.35rem;">
+                                                            <span style="font-size:0.78rem; color:var(--muted);">"KKTP:"</span>
+                                                            <input
+                                                                class="input"
+                                                                type="number"
+                                                                min="0"
+                                                                max="100"
+                                                                style="width:76px; background:#fff;"
+                                                                prop:value=move || row.kktp_min.get()
+                                                                on:input=move |ev| row.kktp_min.set(event_target_value(&ev))
+                                                            />
+                                                            <span style="font-size:0.78rem; color:var(--muted);">"%"</span>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            class="btn btn-sm btn-danger"
+                                                            style="margin-left:auto;"
+                                                            on:click=move |_| {
+                                                                b_drafts.update(|v| v.retain(|x| x.uid != row_uid));
+                                                            }
+                                                        >
+                                                            "Buang"
+                                                        </button>
+                                                    </div>
+                                                    <textarea
+                                                        class="input"
+                                                        rows="2"
+                                                        style="background:#fff;"
+                                                        prop:value=move || row.deskripsi_tp.get()
+                                                        on:input=move |ev| row.deskripsi_tp.set(event_target_value(&ev))
+                                                    ></textarea>
+                                                    {move || {
+                                                        let alasan = row.alasan_singkat.get();
+                                                        (!alasan.is_empty()).then(|| view! {
+                                                            <div style="font-size:0.75rem; color:#475569;">
+                                                                {format!("Catatan AI: {alasan}")}
+                                                            </div>
+                                                        })
+                                                    }}
+                                                </div>
+                                            }
+                                        }
+                                    />
+                                </div>
+                            </Show>
+                        </div>
+                        <div class="modal-foot">
+                            <button type="button" class="btn btn-outline" on:click=move |ev| {
+                                ev.stop_propagation();
+                                show_batch_modal.set(false);
+                            }>"Tutup"</button>
+                            <Show when=move || !b_drafts.get().is_empty()>
+                                <button
+                                    type="button"
+                                    class="btn btn-success"
+                                    disabled=move || b_saving.get()
+                                    on:click=on_save_batch_tp
+                                >
+                                    {move || {
+                                        let sel = b_drafts.get().iter().filter(|r| r.selected.get()).count();
+                                        if b_saving.get() {
+                                            "Menyimpan...".to_string()
+                                        } else {
+                                            format!("Simpan TP Terpilih ({sel})")
+                                        }
+                                    }}
+                                </button>
+                            </Show>
+                        </div>
                     </div>
                 </div>
             </Show>
