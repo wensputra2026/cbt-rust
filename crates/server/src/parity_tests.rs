@@ -3203,3 +3203,200 @@ async fn parity_kurmer_tp_ai_generator_and_batch_save() {
         panic!("parity_kurmer_tp_ai_generator_and_batch_save FAILED: {err}");
     }
 }
+
+#[tokio::test]
+async fn parity_cbtbanksoal_teacher_assignment_scoping() {
+    let (addr, state) = boot_test_server().await;
+    // Philipus Riwu Mbawo, S.Pd (id_guru=29, id_user=91): Sejarah Indonesia (48), kelas 15..18 (Lv 11) & 20..23 (Lv 12)
+    let guru = create_session(
+        &state,
+        91,
+        "philipusriwumbawo@gmail.com".into(),
+        UserRole::Guru,
+    )
+    .await;
+    let admin = create_session(&state, 1, "adminCBT".into(), UserRole::Admin).await;
+    let mut created_bank_id: Option<i32> = None;
+
+    let res: Result<(), String> = async {
+        // 1. GET /api/v1/cbt/bank sebagai Guru -> guru_list, mapel_list, kelas_list, level_list terfilter sesuai jabatan_guru!
+        let r_g = http_call(
+            &addr,
+            Method::GET,
+            "/api/v1/cbt/bank",
+            Some(&guru.session_id),
+            None,
+            None,
+        )
+        .await;
+        if r_g.status != 200 {
+            return Err(format!("GET /cbt/bank guru gagal: {} {}", r_g.status, r_g.body));
+        }
+        let jg: Value = serde_json::from_str(&r_g.body).unwrap();
+        if jg["data"]["current_guru_id"].as_i64() != Some(29) {
+            return Err(format!("current_guru_id harus 29, dapat: {}", jg["data"]["current_guru_id"]));
+        }
+        let gurus = jg["data"]["guru_list"].as_array().ok_or("guru_list kosong")?;
+        if gurus.len() != 1 || gurus[0]["id_guru"].as_i64() != Some(29) {
+            return Err(format!("guru_list harus hanya Philipus (29), dapat: {}", jg["data"]["guru_list"]));
+        }
+        let mapels = jg["data"]["mapel_list"].as_array().ok_or("mapel_list kosong")?;
+        if mapels.len() != 1 || mapels[0]["id_mapel"].as_i64() != Some(48) {
+            return Err(format!("mapel_list harus hanya Sejarah Indonesia (48), dapat: {}", jg["data"]["mapel_list"]));
+        }
+        let levels: Vec<&str> = jg["data"]["level_list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x["level"].as_str())
+            .collect();
+        if levels.contains(&"10") || !levels.contains(&"11") || !levels.contains(&"12") {
+            return Err(format!("level_list Philipus harus hanya 11 & 12 (bukan 10), dapat: {:?}", levels));
+        }
+        let kelas_ids: Vec<i64> = jg["data"]["kelas_list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x["id_kelas"].as_i64())
+            .collect();
+        if kelas_ids.contains(&25) || !kelas_ids.contains(&15) || !kelas_ids.contains(&20) {
+            return Err(format!("kelas_list Philipus tidak sesuai penugasan: {:?}", kelas_ids));
+        }
+
+        // 2. Guru mencoba membuat bank soal untuk Fisika (55) -> WAJIB 403 Forbidden!
+        let bad_mapel = serde_json::json!({
+            "bank_kode": "__TEST_FORBIDDEN_MAPEL__",
+            "bank_level": "12",
+            "bank_kelas_ids": [20],
+            "bank_mapel_id": 55,
+            "opsi": 5,
+            "tampil_pg": 5,
+            "bobot_pg": 100,
+            "tampil_kompleks": 0, "bobot_kompleks": 0,
+            "tampil_jodohkan": 0, "bobot_jodohkan": 0,
+            "tampil_isian": 0, "bobot_isian": 0,
+            "tampil_esai": 0, "bobot_esai": 0,
+            "status": 1
+        })
+        .to_string();
+        let r_bm = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/cbt/bank",
+            Some(&guru.session_id),
+            Some(&guru.csrf_token),
+            Some(&bad_mapel),
+        )
+        .await;
+        if r_bm.status != 403 {
+            return Err(format!("POST bank mapel lain harus 403, dapat {} {}", r_bm.status, r_bm.body));
+        }
+
+        // 3. Guru mencoba membuat bank soal Sejarah (48) untuk kelas X (id_kelas=25, bukan kelasnya!) -> WAJIB 403 Forbidden!
+        let bad_kelas = serde_json::json!({
+            "bank_kode": "__TEST_FORBIDDEN_KELAS__",
+            "bank_level": "10",
+            "bank_kelas_ids": [25],
+            "bank_mapel_id": 48,
+            "opsi": 5,
+            "tampil_pg": 5,
+            "bobot_pg": 100,
+            "tampil_kompleks": 0, "bobot_kompleks": 0,
+            "tampil_jodohkan": 0, "bobot_jodohkan": 0,
+            "tampil_isian": 0, "bobot_isian": 0,
+            "tampil_esai": 0, "bobot_esai": 0,
+            "status": 1
+        })
+        .to_string();
+        let r_bk = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/cbt/bank",
+            Some(&guru.session_id),
+            Some(&guru.csrf_token),
+            Some(&bad_kelas),
+        )
+        .await;
+        if r_bk.status != 403 {
+            return Err(format!("POST bank kelas luar penugasan harus 403, dapat {} {}", r_bk.status, r_bk.body));
+        }
+
+        // 4. Guru membuat bank soal valid (Sejarah Indonesia 48, Level 11, Kelas 15) -> WAJIB 200 OK & bank_guru_id=29!
+        let ok_bank = serde_json::json!({
+            "bank_kode": "__TEST_SEJ_XI_OK__",
+            "bank_level": "11",
+            "bank_kelas_ids": [15],
+            "bank_mapel_id": 48,
+            "opsi": 5,
+            "tampil_pg": 5,
+            "bobot_pg": 100,
+            "tampil_kompleks": 0, "bobot_kompleks": 0,
+            "tampil_jodohkan": 0, "bobot_jodohkan": 0,
+            "tampil_isian": 0, "bobot_isian": 0,
+            "tampil_esai": 0, "bobot_esai": 0,
+            "status": 1
+        })
+        .to_string();
+        let r_ok = http_call(
+            &addr,
+            Method::POST,
+            "/api/v1/cbt/bank",
+            Some(&guru.session_id),
+            Some(&guru.csrf_token),
+            Some(&ok_bank),
+        )
+        .await;
+        if r_ok.status != 200 {
+            return Err(format!("POST bank sesuai penugasan gagal: {} {}", r_ok.status, r_ok.body));
+        }
+        let okj: Value = serde_json::from_str(&r_ok.body).unwrap();
+        let new_bid = okj["data"].as_i64().ok_or("id_bank baru kosong")? as i32;
+        created_bank_id = Some(new_bid);
+
+        let owner: (Option<i32>,) = sqlx::query_as("SELECT bank_guru_id FROM cbt_bank_soal WHERE id_bank = ?")
+            .bind(new_bid)
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        if owner.0 != Some(29) {
+            return Err(format!("bank_guru_id harus otomatis 29, dapat {:?}", owner.0));
+        }
+
+        // 5. Admin tetap melihat seluruh guru (>10) & seluruh mapel (>10)
+        let r_a = http_call(
+            &addr,
+            Method::GET,
+            "/api/v1/cbt/bank",
+            Some(&admin.session_id),
+            None,
+            None,
+        )
+        .await;
+        let ja: Value = serde_json::from_str(&r_a.body).unwrap();
+        if ja["data"]["current_guru_id"].is_number()
+            || ja["data"]["guru_list"].as_array().map(|a| a.len()).unwrap_or(0) < 10
+            || ja["data"]["mapel_list"].as_array().map(|a| a.len()).unwrap_or(0) < 10
+        {
+            return Err("Admin kehilangan akses penuh di /api/v1/cbt/bank!".into());
+        }
+
+        Ok(())
+    }
+    .await;
+
+    if let Some(bid) = created_bank_id {
+        let _ = sqlx::query("DELETE FROM cbt_bank_soal WHERE id_bank = ?")
+            .bind(bid)
+            .execute(&state.db)
+            .await;
+    }
+    let _ = sqlx::query("DELETE FROM log WHERE id_user = 91 AND description LIKE '%__TEST_SEJ_XI_OK__%'")
+        .execute(&state.db)
+        .await;
+    destroy_session(&state, &guru.session_id).await;
+    destroy_session(&state, &admin.session_id).await;
+
+    if let Err(err) = res {
+        panic!("parity_cbtbanksoal_teacher_assignment_scoping FAILED: {err}");
+    }
+}

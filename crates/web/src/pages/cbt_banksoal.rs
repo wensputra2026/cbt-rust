@@ -90,6 +90,88 @@ pub fn CbtBankSoalPage() -> impl IntoView {
         });
     });
 
+    // Helper: daftar id_kelas yang diampu guru untuk mapel tertentu (None = tidak dibatasi/Admin)
+    let assigned_kelas_for_mapel = move |p: &BankSoalPayload, mid: i32| -> Option<HashSet<i32>> {
+        if p.current_guru_id.is_none() || p.guru_assignments.is_empty() {
+            return None;
+        }
+        if let Some(a) = p.guru_assignments.iter().find(|x| x.id_mapel == mid) {
+            if !a.kelas_ids.is_empty() {
+                return Some(a.kelas_ids.iter().copied().collect());
+            }
+        }
+        // Fallback gabungan seluruh kelas yang diampu guru
+        let all: HashSet<i32> = p
+            .guru_assignments
+            .iter()
+            .flat_map(|x| x.kelas_ids.iter().copied())
+            .collect();
+        if all.is_empty() { None } else { Some(all) }
+    };
+
+    // Helper: siapkan form "+ Buat Bank Soal" otomatis sesuai penugasan guru
+    let open_create_form = move || {
+        edit_bank_id.set(None);
+        bank_kode.set(String::new());
+        bank_nama.set(String::new());
+        opsi.set(5);
+        kkm.set(75);
+        t_pg.set(20);
+        b_pg.set(100);
+        t_kom.set(0);
+        b_kom.set(0);
+        t_jod.set(0);
+        b_jod.set(0);
+        t_is.set(0);
+        b_is.set(0);
+        t_es.set(0);
+        b_es.set(0);
+        bank_status.set(1);
+
+        if let Some(p) = payload.get_untracked() {
+            let def_guru = p.current_guru_id.unwrap_or(0);
+            bank_guru_id.set(def_guru);
+
+            let def_mapel = if p.current_guru_id.is_some() || p.mapel_list.len() == 1 {
+                p.mapel_list.first().map(|m| m.id_mapel).unwrap_or(0)
+            } else {
+                0
+            };
+            bank_mapel_id.set(def_mapel);
+
+            let allowed_k = assigned_kelas_for_mapel(&p, def_mapel);
+            let matching_kelas: Vec<&cbt_shared::master::KelasItem> = p
+                .kelas_list
+                .iter()
+                .filter(|k| allowed_k.as_ref().map(|s| s.contains(&k.id_kelas)).unwrap_or(true))
+                .collect();
+
+            let def_level = matching_kelas
+                .first()
+                .map(|k| k.level_id.to_string())
+                .or_else(|| p.level_list.first().map(|lv| lv.level.clone()))
+                .unwrap_or_else(|| "10".to_string());
+            bank_level.set(def_level.clone());
+
+            if p.current_guru_id.is_some() {
+                let auto_kls: HashSet<i32> = matching_kelas
+                    .iter()
+                    .filter(|k| k.level_id.to_string() == def_level)
+                    .map(|k| k.id_kelas)
+                    .collect();
+                selected_kelas_ids.set(auto_kls);
+            } else {
+                selected_kelas_ids.set(HashSet::new());
+            }
+        } else {
+            bank_level.set("10".to_string());
+            selected_kelas_ids.set(HashSet::new());
+            bank_mapel_id.set(0);
+            bank_guru_id.set(0);
+        }
+        active_tab.set("form");
+    };
+
     let open_edit_form = move |b: BankSoalRow| {
         edit_bank_id.set(Some(b.id_bank));
         bank_kode.set(b.bank_kode);
@@ -210,29 +292,7 @@ pub fn CbtBankSoalPage() -> impl IntoView {
                         type="button"
                         class="btn btn-sm btn-primary"
                         style="background:#10b981; border-color:#10b981; color:#fff;"
-                        on:click=move |_| {
-                            edit_bank_id.set(None);
-                            bank_kode.set(String::new());
-                            bank_nama.set(String::new());
-                            bank_level.set("10".to_string());
-                            selected_kelas_ids.set(HashSet::new());
-                            bank_mapel_id.set(0);
-                            bank_guru_id.set(0);
-                            opsi.set(5);
-                            kkm.set(75);
-                            t_pg.set(20);
-                            b_pg.set(100);
-                            t_kom.set(0);
-                            b_kom.set(0);
-                            t_jod.set(0);
-                            b_jod.set(0);
-                            t_is.set(0);
-                            b_is.set(0);
-                            t_es.set(0);
-                            b_es.set(0);
-                            bank_status.set(1);
-                            active_tab.set("form");
-                        }
+                        on:click=move |_| open_create_form()
                     >"+ Buat Bank Soal"</button>
                 </div>
             </div>
@@ -257,7 +317,13 @@ pub fn CbtBankSoalPage() -> impl IntoView {
                     <button
                         type="button"
                         class=move || if active_tab.get() == "form" { "tab-btn active" } else { "tab-btn" }
-                        on:click=move |_| active_tab.set("form")
+                        on:click=move |_| {
+                            if edit_bank_id.get_untracked().is_none() {
+                                open_create_form();
+                            } else {
+                                active_tab.set("form");
+                            }
+                        }
                     >{move || if edit_bank_id.get().is_some() { "Edit Pengaturan Bank Soal" } else { "+ Tambah Bank Soal" }}</button>
                 </div>
 
@@ -330,6 +396,10 @@ pub fn CbtBankSoalPage() -> impl IntoView {
                                     <label style="font-size:0.75rem;">"Mata Pelajaran"</label>
                                     <SearchSelect
                                         options=Signal::derive(move || {
+                                            if mapel_list.len() == 1 {
+                                                let m = &mapel_list[0];
+                                                return vec![SelectOption::new("0", m.nama_mapel.clone())];
+                                            }
                                             let mut opts = vec![SelectOption::new("0", "Semua Mapel")];
                                             for m in &mapel_list {
                                                 opts.push(SelectOption::new(m.id_mapel.to_string(), m.nama_mapel.clone()));
@@ -555,9 +625,26 @@ pub fn CbtBankSoalPage() -> impl IntoView {
                         let Some(p) = payload.get() else {
                             return view! { <p>"Memuat form bank soal..."</p> }.into_any();
                         };
-                        let kelas_all = p.kelas_list.clone();
+                        let is_guru = p.current_guru_id.is_some();
+                        let p_mapel = p.clone();
+                        let p_level = p.clone();
+                        let p_on_mapel = p.clone();
+                        let p_on_level = p.clone();
+                        let p_kelas = p.clone();
+                        let p_sel_all = p.clone();
+                        let guru_name_locked = p
+                            .guru_list
+                            .first()
+                            .map(|g| g.nama_guru.clone())
+                            .unwrap_or_else(|| "Guru Aktif".to_string());
+                        let guru_opts = p.guru_list.clone();
                         view! {
                             <form on:submit=on_save_bank>
+                                {(is_guru && p.mapel_list.is_empty()).then(|| view! {
+                                    <div class="alert alert-error" style="margin-bottom:0.85rem;">
+                                        "Akun guru Anda belum memiliki penugasan Mata Pelajaran pada Jabatan Guru semester aktif. Hubungi Admin untuk mengatur Mapel & Kelas Diampu."
+                                    </div>
+                                })}
                                 <div class="form-grid">
                                     <div class="form-group">
                                         <label>"Kode Bank Soal"</label>
@@ -573,14 +660,45 @@ pub fn CbtBankSoalPage() -> impl IntoView {
                                         <label>"Mata Pelajaran"</label>
                                         <SearchSelect
                                             options=Signal::derive(move || {
-                                                let mut opts = vec![SelectOption::new("0", "-- Pilih Mapel --")];
-                                                for m in &p.mapel_list {
+                                                let mut opts = Vec::new();
+                                                if !is_guru || p_mapel.mapel_list.len() != 1 {
+                                                    opts.push(SelectOption::new("0", "-- Pilih Mapel --"));
+                                                }
+                                                for m in &p_mapel.mapel_list {
                                                     opts.push(SelectOption::new(m.id_mapel.to_string(), m.nama_mapel.clone()));
                                                 }
                                                 opts
                                             })
                                             value=Signal::derive(move || bank_mapel_id.get().to_string())
-                                            on_change=Callback::new(move |v: String| bank_mapel_id.set(v.parse().unwrap_or(0)))
+                                            on_change=Callback::new(move |v: String| {
+                                                let mid = v.parse::<i32>().unwrap_or(0);
+                                                bank_mapel_id.set(mid);
+                                                if is_guru {
+                                                    let allowed_k = assigned_kelas_for_mapel(&p_on_mapel, mid);
+                                                    let kls_for_m: Vec<&cbt_shared::master::KelasItem> = p_on_mapel
+                                                        .kelas_list
+                                                        .iter()
+                                                        .filter(|k| allowed_k.as_ref().map(|s| s.contains(&k.id_kelas)).unwrap_or(true))
+                                                        .collect();
+                                                    let cur_lv = bank_level.get_untracked();
+                                                    let lv_valid = kls_for_m.iter().any(|k| k.level_id.to_string() == cur_lv);
+                                                    let next_lv = if lv_valid {
+                                                        cur_lv
+                                                    } else {
+                                                        kls_for_m
+                                                            .first()
+                                                            .map(|k| k.level_id.to_string())
+                                                            .unwrap_or_else(|| cur_lv.clone())
+                                                    };
+                                                    bank_level.set(next_lv.clone());
+                                                    let auto_kls: HashSet<i32> = kls_for_m
+                                                        .iter()
+                                                        .filter(|k| k.level_id.to_string() == next_lv)
+                                                        .map(|k| k.id_kelas)
+                                                        .collect();
+                                                    selected_kelas_ids.set(auto_kls);
+                                                }
+                                            })
                                             placeholder="-- Pilih Mapel --"
                                             search_placeholder="Cari mapel..."
                                         />
@@ -589,31 +707,79 @@ pub fn CbtBankSoalPage() -> impl IntoView {
                                         <label>"Tingkat / Level"</label>
                                         <SearchSelect
                                             options=Signal::derive(move || {
-                                                p.level_list.iter().map(|lv| {
+                                                let mid = bank_mapel_id.get();
+                                                let allowed_k = assigned_kelas_for_mapel(&p_level, mid);
+                                                if let Some(ref kset) = allowed_k {
+                                                    let lv_set: HashSet<String> = p_level
+                                                        .kelas_list
+                                                        .iter()
+                                                        .filter(|k| kset.contains(&k.id_kelas))
+                                                        .map(|k| k.level_id.to_string())
+                                                        .collect();
+                                                    let filtered: Vec<SelectOption> = p_level
+                                                        .level_list
+                                                        .iter()
+                                                        .filter(|lv| lv_set.contains(lv.level.trim()))
+                                                        .map(|lv| SelectOption::new(lv.level.clone(), format!("Tingkat {}", lv.level)))
+                                                        .collect();
+                                                    if !filtered.is_empty() {
+                                                        return filtered;
+                                                    }
+                                                }
+                                                p_level.level_list.iter().map(|lv| {
                                                     SelectOption::new(lv.level.clone(), format!("Tingkat {}", lv.level))
                                                 }).collect()
                                             })
                                             value=Signal::derive(move || bank_level.get())
-                                            on_change=Callback::new(move |v: String| bank_level.set(v))
+                                            on_change=Callback::new(move |v: String| {
+                                                bank_level.set(v.clone());
+                                                if is_guru {
+                                                    let mid = bank_mapel_id.get_untracked();
+                                                    let allowed_k = assigned_kelas_for_mapel(&p_on_level, mid);
+                                                    let auto_kls: HashSet<i32> = p_on_level
+                                                        .kelas_list
+                                                        .iter()
+                                                        .filter(|k| {
+                                                            k.level_id.to_string() == v
+                                                                && allowed_k.as_ref().map(|s| s.contains(&k.id_kelas)).unwrap_or(true)
+                                                        })
+                                                        .map(|k| k.id_kelas)
+                                                        .collect();
+                                                    selected_kelas_ids.set(auto_kls);
+                                                }
+                                            })
                                             placeholder="Pilih Tingkat"
                                             search_placeholder="Cari tingkat..."
                                         />
                                     </div>
                                     <div class="form-group">
                                         <label>"Guru Pengampu"</label>
-                                        <SearchSelect
-                                            options=Signal::derive(move || {
-                                                let mut opts = vec![SelectOption::new("0", "-- Pilih Guru / Otomatis --")];
-                                                for g in &p.guru_list {
-                                                    opts.push(SelectOption::new(g.id_guru.to_string(), g.nama_guru.clone()));
-                                                }
-                                                opts
-                                            })
-                                            value=Signal::derive(move || bank_guru_id.get().to_string())
-                                            on_change=Callback::new(move |v: String| bank_guru_id.set(v.parse().unwrap_or(0)))
-                                            placeholder="-- Pilih Guru / Otomatis --"
-                                            search_placeholder="Cari nama guru..."
-                                        />
+                                        {if is_guru {
+                                            view! {
+                                                <input
+                                                    class="input"
+                                                    style="background:#f1f5f9; color:#334155; font-weight:600;"
+                                                    readonly
+                                                    prop:value=guru_name_locked.clone()
+                                                />
+                                            }.into_any()
+                                        } else {
+                                            view! {
+                                                <SearchSelect
+                                                    options=Signal::derive(move || {
+                                                        let mut opts = vec![SelectOption::new("0", "-- Pilih Guru / Otomatis --")];
+                                                        for g in &guru_opts {
+                                                            opts.push(SelectOption::new(g.id_guru.to_string(), g.nama_guru.clone()));
+                                                        }
+                                                        opts
+                                                    })
+                                                    value=Signal::derive(move || bank_guru_id.get().to_string())
+                                                    on_change=Callback::new(move |v: String| bank_guru_id.set(v.parse().unwrap_or(0)))
+                                                    placeholder="-- Pilih Guru / Otomatis --"
+                                                    search_placeholder="Cari nama guru..."
+                                                />
+                                            }.into_any()
+                                        }}
                                     </div>
                                     <div class="form-group">
                                         <label>"Jumlah Opsi PG (2–5)"</label>
@@ -639,29 +805,89 @@ pub fn CbtBankSoalPage() -> impl IntoView {
                                     </div>
                                 </div>
 
-                                // Multi-select Kelas peserta sesuai level yang dipilih
+                                // Multi-select Kelas peserta sesuai mapel & tingkat penugasan
                                 <div class="form-group" style="margin-top:0.85rem;">
-                                    <label>"Pilih Kelas Peserta (sesuai tingkat / bebas)"</label>
+                                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem; margin-bottom:0.35rem;">
+                                        <label style="margin:0;">
+                                            {if is_guru {
+                                                "Pilih Kelas Peserta (sesuai penugasan & tingkat)"
+                                            } else {
+                                                "Pilih Kelas Peserta (sesuai tingkat)"
+                                            }}
+                                        </label>
+                                        <div style="display:flex; gap:0.35rem;">
+                                            <button
+                                                type="button"
+                                                class="btn btn-sm btn-outline"
+                                                on:click=move |_| {
+                                                    let lv = bank_level.get_untracked();
+                                                    let mid = bank_mapel_id.get_untracked();
+                                                    let allowed_k = assigned_kelas_for_mapel(&p_sel_all, mid);
+                                                    let all_lv: HashSet<i32> = p_sel_all
+                                                        .kelas_list
+                                                        .iter()
+                                                        .filter(|k| {
+                                                            (lv.is_empty() || k.level_id.to_string() == lv)
+                                                                && allowed_k.as_ref().map(|s| s.contains(&k.id_kelas)).unwrap_or(true)
+                                                        })
+                                                        .map(|k| k.id_kelas)
+                                                        .collect();
+                                                    selected_kelas_ids.set(all_lv);
+                                                }
+                                            >"Pilih Semua"</button>
+                                            <button
+                                                type="button"
+                                                class="btn btn-sm btn-outline"
+                                                on:click=move |_| selected_kelas_ids.set(HashSet::new())
+                                            >"Kosongkan"</button>
+                                        </div>
+                                    </div>
                                     <div class="kelas-check-grid">
-                                        {kelas_all.into_iter().map(|k| {
-                                            let kid = k.id_kelas;
-                                            let lbl = format!("{} (Lv {})", k.nama_kelas, k.level_id);
-                                            view! {
-                                                <label class="checkbox-pill">
-                                                    <input
-                                                        type="checkbox"
-                                                        prop:checked=move || selected_kelas_ids.get().contains(&kid)
-                                                        on:change=move |ev| {
-                                                            let ch = ev.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()).map(|i| i.checked()).unwrap_or(false);
-                                                            selected_kelas_ids.update(|s| {
-                                                                if ch { s.insert(kid); } else { s.remove(&kid); }
-                                                            });
-                                                        }
-                                                    />
-                                                    <span>{lbl}</span>
-                                                </label>
+                                        {move || {
+                                            let lv = bank_level.get();
+                                            let mid = bank_mapel_id.get();
+                                            let cur_sel = selected_kelas_ids.get_untracked();
+                                            let allowed_k = assigned_kelas_for_mapel(&p_kelas, mid);
+                                            let visible: Vec<cbt_shared::master::KelasItem> = p_kelas
+                                                .kelas_list
+                                                .iter()
+                                                .filter(|k| {
+                                                    let in_assign = allowed_k
+                                                        .as_ref()
+                                                        .map(|s| s.contains(&k.id_kelas))
+                                                        .unwrap_or(true);
+                                                    let in_level = lv.is_empty() || k.level_id.to_string() == lv;
+                                                    (in_assign && in_level) || cur_sel.contains(&k.id_kelas)
+                                                })
+                                                .cloned()
+                                                .collect();
+                                            if visible.is_empty() {
+                                                return view! {
+                                                    <span style="font-size:0.82rem; color:var(--muted);">
+                                                        "Tidak ada kelas tersedia untuk mata pelajaran & tingkat ini."
+                                                    </span>
+                                                }.into_any();
                                             }
-                                        }).collect_view()}
+                                            visible.into_iter().map(|k| {
+                                                let kid = k.id_kelas;
+                                                let lbl = format!("{} (Lv {})", k.nama_kelas, k.level_id);
+                                                view! {
+                                                    <label class="checkbox-pill">
+                                                        <input
+                                                            type="checkbox"
+                                                            prop:checked=move || selected_kelas_ids.get().contains(&kid)
+                                                            on:change=move |ev| {
+                                                                let ch = ev.target().and_then(|t| t.dyn_into::<HtmlInputElement>().ok()).map(|i| i.checked()).unwrap_or(false);
+                                                                selected_kelas_ids.update(|s| {
+                                                                    if ch { s.insert(kid); } else { s.remove(&kid); }
+                                                                });
+                                                            }
+                                                        />
+                                                        <span>{lbl}</span>
+                                                    </label>
+                                                }
+                                            }).collect_view().into_any()
+                                        }}
                                     </div>
                                 </div>
 

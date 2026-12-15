@@ -71,6 +71,12 @@ pub struct BankSoalRow {
     pub total_siswa: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GuruMapelAssignment {
+    pub id_mapel: i32,
+    pub kelas_ids: Vec<i32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BankSoalPayload {
     pub banks: Vec<BankSoalRow>,
@@ -94,6 +100,10 @@ pub struct BankSoalPayload {
     pub active_smt_id: i32,
     #[serde(default)]
     pub is_arsip: bool,
+    #[serde(default)]
+    pub guru_assignments: Vec<GuruMapelAssignment>,
+    #[serde(default)]
+    pub current_guru_id: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Validate)]

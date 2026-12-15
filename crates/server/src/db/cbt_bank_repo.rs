@@ -7,11 +7,11 @@ use crate::error::{AppError, AppResult};
 use cbt_shared::auth::UserRole;
 use cbt_shared::cbt::{
     AktivasiPayload, AktivasiPesertaRow, BankDetailPayload, BankReadyOption, BankSoalPayload,
-    BankSoalRow, BulkActivateRequest, DocxImportCommitResult, JadwalItem, JadwalPayload,
-    ReorderSoalsRequest, SaveBankSoalRequest, SaveJadwalRequest, SaveSelectedSoalsRequest,
-    SaveSoalRequest, SoalItem, TambahSoalResult,
+    BankSoalRow, BulkActivateRequest, DocxImportCommitResult, GuruMapelAssignment, JadwalItem,
+    JadwalPayload, ReorderSoalsRequest, SaveBankSoalRequest, SaveJadwalRequest,
+    SaveSelectedSoalsRequest, SaveSoalRequest, SoalItem, TambahSoalResult,
 };
-use cbt_shared::legacy_codec::extract_kelas_ids;
+use cbt_shared::legacy_codec::{extract_kelas_ids, parse_json_or_php_serialized};
 use cbt_shared::master::{GuruSimpleItem, LevelKelasItem};
 use chrono::{Local, Utc};
 use rand::Rng;
@@ -33,6 +33,72 @@ pub async fn resolve_guru_id_for_user(
     .fetch_optional(pool)
     .await?;
     Ok(row.map(|r| r.0))
+}
+
+/// Membaca penugasan mapel -> daftar kelas milik guru dari `jabatan_guru.mapel_kelas`
+/// pada periode tertentu (mendukung JSON maupun format PHP serialized legacy).
+pub async fn load_guru_mapel_assignments(
+    pool: &MySqlPool,
+    id_guru: i32,
+    id_tp: i32,
+    id_smt: i32,
+) -> AppResult<Vec<GuruMapelAssignment>> {
+    let rows = sqlx::query(
+        "SELECT COALESCE(mapel_kelas, '') AS mapel_kelas
+         FROM jabatan_guru
+         WHERE id_guru = ? AND id_tp = ? AND id_smt = ?",
+    )
+    .bind(id_guru)
+    .bind(id_tp)
+    .bind(id_smt)
+    .fetch_all(pool)
+    .await?;
+
+    let mut by_mapel: std::collections::BTreeMap<i32, std::collections::BTreeSet<i32>> =
+        std::collections::BTreeMap::new();
+    for r in rows {
+        let raw = get_str(&r, "mapel_kelas");
+        let Some(val) = parse_json_or_php_serialized(&raw) else {
+            continue;
+        };
+        let Some(arr) = val.as_array() else {
+            continue;
+        };
+        for item in arr {
+            let Some(mid) = item.get("id_mapel").and_then(|v| {
+                v.as_i64()
+                    .map(|n| n as i32)
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i32>().ok()))
+            }) else {
+                continue;
+            };
+            if mid <= 0 {
+                continue;
+            }
+            let entry = by_mapel.entry(mid).or_default();
+            if let Some(km) = item.get("kelas_mapel").and_then(|v| v.as_array()) {
+                for k in km {
+                    if let Some(kid) = k.get("kelas").and_then(|v| {
+                        v.as_i64()
+                            .map(|n| n as i32)
+                            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i32>().ok()))
+                    }) {
+                        if kid > 0 {
+                            entry.insert(kid);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(by_mapel
+        .into_iter()
+        .map(|(id_mapel, kset)| GuruMapelAssignment {
+            id_mapel,
+            kelas_ids: kset.into_iter().collect(),
+        })
+        .collect())
 }
 
 fn serialize_bank_kelas(ids: &[i32]) -> String {
@@ -106,7 +172,7 @@ pub async fn get_bank_soal_payload(
     .fetch_all(pool)
     .await?;
 
-    let banks = rows
+    let banks: Vec<BankSoalRow> = rows
         .into_iter()
         .map(|r| {
             let raw_kls = get_str(&r, "bank_kelas");
@@ -162,14 +228,14 @@ pub async fn get_bank_soal_payload(
         .collect();
 
     let jenis_list = list_cbt_jenis(pool).await?;
-    let mapel_payload = get_datamapel(pool).await?;
+    let mut mapel_list = get_datamapel(pool).await?.mapel_list;
     let jurusan_list = list_jurusan(pool).await?;
     let tahun_payload = get_datatahun(pool).await?;
 
     let lvl_rows = sqlx::query("SELECT id_level, COALESCE(level,'') AS level FROM level_kelas ORDER BY id_level ASC")
         .fetch_all(pool)
         .await?;
-    let level_list = lvl_rows
+    let mut level_list: Vec<LevelKelasItem> = lvl_rows
         .into_iter()
         .map(|r| LevelKelasItem {
             id_level: get_i32(&r, "id_level"),
@@ -182,7 +248,7 @@ pub async fn get_bank_soal_payload(
     )
     .fetch_all(pool)
     .await?;
-    let guru_list = guru_rows
+    let mut guru_list: Vec<GuruSimpleItem> = guru_rows
         .into_iter()
         .map(|r| GuruSimpleItem {
             id_guru: get_i32(&r, "id_guru"),
@@ -192,10 +258,72 @@ pub async fn get_bank_soal_payload(
         })
         .collect();
 
+    let mut kelas_list = kelas_list;
+    let mut guru_assignments: Vec<GuruMapelAssignment> = Vec::new();
+    let mut current_guru_id: Option<i32> = None;
+
+    if role == UserRole::Guru {
+        if guru_filter > 0 {
+            current_guru_id = Some(guru_filter);
+            guru_list.retain(|g| g.id_guru == guru_filter);
+
+            // Penugasan mapel & kelas guru dari jabatan_guru (fallback periode aktif bila melihat arsip)
+            let mut assigns =
+                load_guru_mapel_assignments(pool, guru_filter, selected_tp, selected_smt).await?;
+            if assigns.is_empty() && (selected_tp != period.id_tp || selected_smt != period.id_smt) {
+                assigns =
+                    load_guru_mapel_assignments(pool, guru_filter, period.id_tp, period.id_smt)
+                        .await?;
+            }
+
+            let mut allowed_mapels: std::collections::HashSet<i32> =
+                assigns.iter().map(|a| a.id_mapel).collect();
+            let mut allowed_kelas: std::collections::HashSet<i32> = assigns
+                .iter()
+                .flat_map(|a| a.kelas_ids.iter().copied())
+                .collect();
+
+            // Pastikan mapel/kelas dari bank soal eksisting milik guru juga tetap terlihat saat filter/edit
+            for b in &banks {
+                if let Some(mid) = b.bank_mapel_id.filter(|&x| x > 0) {
+                    allowed_mapels.insert(mid);
+                }
+                for &kid in &b.bank_kelas_ids {
+                    if kid > 0 {
+                        allowed_kelas.insert(kid);
+                    }
+                }
+            }
+
+            mapel_list.retain(|m| allowed_mapels.contains(&m.id_mapel));
+            kelas_list.retain(|k| allowed_kelas.contains(&k.id_kelas));
+
+            let mut allowed_levels: std::collections::HashSet<String> = kelas_list
+                .iter()
+                .map(|k| k.level_id.to_string())
+                .collect();
+            for b in &banks {
+                if !b.bank_level.trim().is_empty() {
+                    allowed_levels.insert(b.bank_level.trim().to_string());
+                }
+            }
+            if !allowed_levels.is_empty() {
+                level_list.retain(|lv| allowed_levels.contains(lv.level.trim()));
+            }
+
+            guru_assignments = assigns;
+        } else {
+            guru_list.clear();
+            mapel_list.clear();
+            kelas_list.clear();
+            level_list.clear();
+        }
+    }
+
     Ok(BankSoalPayload {
         banks,
         jenis_list,
-        mapel_list: mapel_payload.mapel_list,
+        mapel_list,
         jurusan_list,
         kelas_list,
         level_list,
@@ -207,6 +335,8 @@ pub async fn get_bank_soal_payload(
         active_tp_id: period.id_tp,
         active_smt_id: period.id_smt,
         is_arsip,
+        guru_assignments,
+        current_guru_id,
     })
 }
 
@@ -270,7 +400,38 @@ pub async fn save_bank_soal(
         .ok_or_else(|| AppError::BadRequest("Periode aktif belum diatur.".into()))?;
 
     let guru_id = if role == UserRole::Guru {
-        resolve_guru_id_for_user(pool, user_id, username).await?
+        let Some(gid) = resolve_guru_id_for_user(pool, user_id, username).await? else {
+            return Err(AppError::Forbidden(
+                "Akun guru tidak terhubung ke profil master_guru.".into(),
+            ));
+        };
+        if req.bank_mapel_id <= 0 {
+            return Err(AppError::BadRequest("Mata pelajaran wajib dipilih.".into()));
+        }
+        // Validasi mapel & kelas sesuai penugasan jabatan_guru periode aktif
+        let assigns =
+            load_guru_mapel_assignments(pool, gid, period.id_tp, period.id_smt).await?;
+        if !assigns.is_empty() {
+            let Some(a) = assigns.iter().find(|x| x.id_mapel == req.bank_mapel_id) else {
+                return Err(AppError::Forbidden(
+                    "Anda hanya dapat membuat/mengubah bank soal untuk mata pelajaran yang Anda ampu."
+                        .into(),
+                ));
+            };
+            if !a.kelas_ids.is_empty() && !req.bank_kelas_ids.is_empty() {
+                let bad_kls = req
+                    .bank_kelas_ids
+                    .iter()
+                    .any(|kid| *kid > 0 && !a.kelas_ids.contains(kid));
+                if bad_kls {
+                    return Err(AppError::Forbidden(
+                        "Terdapat kelas yang bukan termasuk rombel penugasan Anda untuk mata pelajaran ini."
+                            .into(),
+                    ));
+                }
+            }
+        }
+        Some(gid)
     } else {
         req.bank_guru_id.filter(|&x| x > 0)
     };
