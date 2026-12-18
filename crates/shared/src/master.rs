@@ -233,6 +233,8 @@ pub struct SiswaListRow {
     pub tahun_masuk: Option<String>,
     pub status_induk: i32,
     pub has_account: bool,
+    #[serde(default)]
+    pub foto: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

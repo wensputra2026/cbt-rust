@@ -10,7 +10,52 @@ use cbt_shared::master::{
 };
 use chrono::Utc;
 use sqlx::MySqlPool;
+use std::path::Path;
 use uuid::Uuid;
+
+/// Memastikan nilai `master_siswa.foto` benar-benar menunjuk ke file gambar yang ada
+/// pada direktori `rust_uploads_dir` atau `legacy_uploads_dir`, agar UI tidak pernah
+/// memicu 404 pada nilai legacy placeholder seperti NISN polos atau `siswa.png`.
+pub fn resolve_siswa_foto_url(
+    raw: Option<&str>,
+    rust_uploads_dir: &str,
+    legacy_uploads_dir: &str,
+) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("siswa.png")
+        || trimmed.eq_ignore_ascii_case("avatar.png")
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+    {
+        return None;
+    }
+
+    let cleaned = trimmed.trim_start_matches('/');
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(rel) = cleaned.strip_prefix("uploads/") {
+        if !rel.is_empty() {
+            candidates.push(rel.to_string());
+        }
+    } else if cleaned.contains('/') {
+        candidates.push(cleaned.to_string());
+    } else if cleaned.contains('.') {
+        candidates.push(format!("foto_siswa/{cleaned}"));
+    } else {
+        for ext in ["jpg", "jpeg", "png", "webp"] {
+            candidates.push(format!("foto_siswa/{cleaned}.{ext}"));
+        }
+    }
+
+    let rust_root = Path::new(rust_uploads_dir);
+    let legacy_root = Path::new(legacy_uploads_dir);
+    for rel in candidates {
+        if rust_root.join(&rel).is_file() || legacy_root.join(&rel).is_file() {
+            return Some(format!("/uploads/{rel}"));
+        }
+    }
+    None
+}
 
 pub async fn list_siswa(
     pool: &MySqlPool,
@@ -52,7 +97,7 @@ pub async fn list_siswa(
     .await?;
 
     let rows = sqlx::query(
-        "SELECT s.id_siswa, s.nis, s.nisn, s.nama, s.jenis_kelamin, s.username,
+        "SELECT s.id_siswa, s.nis, s.nisn, s.nama, s.jenis_kelamin, s.username, s.foto,
                 ks.id_kelas, mk.nama_kelas, s.agama, s.hp, s.tahun_masuk,
                 COALESCE(bi.status, 1) AS status_induk,
                 CASE WHEN u.id IS NOT NULL THEN 1 ELSE 0 END AS has_account
@@ -99,6 +144,7 @@ pub async fn list_siswa(
             tahun_masuk: get_opt_str(&r, "tahun_masuk"),
             status_induk: get_i32(&r, "status_induk"),
             has_account: get_i64(&r, "has_account") == 1,
+            foto: get_opt_str(&r, "foto"),
         })
         .collect();
 

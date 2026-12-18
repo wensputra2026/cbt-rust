@@ -43,6 +43,7 @@ pub fn MasterSiswaPage() -> impl IntoView {
     let nama_ibu = RwSignal::new(String::new());
     let id_kelas = RwSignal::new(0i32);
     let foto = RwSignal::new(Option::<String>::None);
+    let preview_foto = RwSignal::new(Option::<(i32, String, String, String)>::None);
 
     Effect::new(move |_| {
         spawn_local(async move {
@@ -265,7 +266,10 @@ pub fn MasterSiswaPage() -> impl IntoView {
                                                         let url = format!("/api/v1/master/siswa/{sid}/upload-foto");
                                                         match api_post_multipart::<String>(&url, &form, csrf.as_deref()).await {
                                                             Ok(r) => {
-                                                                if r.success { foto.set(r.data); }
+                                                                if r.success {
+                                                                    foto.set(r.data);
+                                                                    reload.update(|n| *n += 1);
+                                                                }
                                                                 msg.set(Some((r.success, r.message)));
                                                             }
                                                             Err(e) => msg.set(Some((false, e))),
@@ -277,9 +281,15 @@ pub fn MasterSiswaPage() -> impl IntoView {
                                                 let csrf = ctx.csrf_token();
                                                 spawn_local(async move {
                                                     let url = format!("/api/v1/master/siswa/{sid}/foto");
-                                                    if let Ok(r) = api_delete::<()>(&url, csrf.as_deref()).await {
-                                                        if r.success { foto.set(None); }
-                                                        msg.set(Some((r.success, r.message)));
+                                                    match api_delete::<()>(&url, csrf.as_deref()).await {
+                                                        Ok(r) => {
+                                                            if r.success {
+                                                                foto.set(None);
+                                                                reload.update(|n| *n += 1);
+                                                            }
+                                                            msg.set(Some((r.success, r.message)));
+                                                        }
+                                                        Err(e) => msg.set(Some((false, e))),
                                                     }
                                                 });
                                             }>"Hapus Foto"</button>
@@ -341,6 +351,7 @@ pub fn MasterSiswaPage() -> impl IntoView {
                     <table class="tbl">
                         <thead>
                             <tr>
+                                <th style="width:62px; text-align:center;">"Foto"</th>
                                 <th>"NIS"</th>
                                 <th>"NISN"</th>
                                 <th>"Nama Siswa"</th>
@@ -354,8 +365,77 @@ pub fn MasterSiswaPage() -> impl IntoView {
                         <tbody>
                             {move || rows.get().into_iter().map(|s| {
                                 let sid = s.id_siswa;
+                                let open_edit_siswa = move || {
+                                    spawn_local(async move {
+                                        let url = format!("/api/v1/master/siswa/{sid}");
+                                        match api_get::<SiswaDetail>(&url).await {
+                                            Ok(res) if res.success => {
+                                                if let Some(d) = res.data {
+                                                    edit_id.set(Some(d.id_siswa));
+                                                    nis.set(d.nis);
+                                                    nisn.set(d.nisn);
+                                                    nama.set(d.nama);
+                                                    jk.set(d.jenis_kelamin.unwrap_or_else(|| "L".into()));
+                                                    username.set(d.username);
+                                                    password.set(String::new());
+                                                    agama.set(d.agama.unwrap_or_default());
+                                                    hp.set(d.hp.unwrap_or_default());
+                                                    alamat.set(d.alamat.unwrap_or_default());
+                                                    nama_ayah.set(d.nama_ayah.unwrap_or_default());
+                                                    nama_ibu.set(d.nama_ibu.unwrap_or_default());
+                                                    id_kelas.set(d.id_kelas.unwrap_or(0));
+                                                    foto.set(d.foto);
+                                                    show_form.set(true);
+                                                }
+                                            }
+                                            Ok(res) => msg.set(Some((false, res.message))),
+                                            Err(e) => msg.set(Some((false, e))),
+                                        }
+                                    });
+                                };
+                                let initials: String = s
+                                    .nama
+                                    .split_whitespace()
+                                    .filter_map(|w| w.chars().next())
+                                    .take(2)
+                                    .collect::<String>()
+                                    .to_uppercase();
+                                let is_female = s.jenis_kelamin.as_deref() == Some("P");
+                                let avatar_style = if is_female {
+                                    "width:40px; height:40px; border-radius:50%; background:#fce7f3; color:#be185d; border:1px solid #fbcfe8; font-weight:700; font-size:0.78rem; display:inline-flex; align-items:center; justify-content:center; cursor:pointer;"
+                                } else {
+                                    "width:40px; height:40px; border-radius:50%; background:#e0e7ff; color:#3730a3; border:1px solid #c7d2fe; font-weight:700; font-size:0.78rem; display:inline-flex; align-items:center; justify-content:center; cursor:pointer;"
+                                };
+                                let foto_opt = s.foto.clone();
+                                let nama_prev = s.nama.clone();
+                                let nis_prev = s.nis.clone();
                                 view! {
                                     <tr>
+                                        <td style="text-align:center; padding:0.35rem 0.5rem;">
+                                            {match foto_opt {
+                                                Some(url) => {
+                                                    let u_click = url.clone();
+                                                    let n_click = nama_prev.clone();
+                                                    let nis_click = nis_prev.clone();
+                                                    view! {
+                                                        <img
+                                                            src=url
+                                                            alt=nama_prev
+                                                            title="Klik untuk perbesar foto"
+                                                            style="width:40px; height:40px; border-radius:50%; object-fit:cover; border:2px solid #cbd5e1; cursor:pointer; display:block; margin:0 auto;"
+                                                            on:click=move |_| preview_foto.set(Some((sid, n_click.clone(), nis_click.clone(), u_click.clone())))
+                                                        />
+                                                    }.into_any()
+                                                }
+                                                None => view! {
+                                                    <span
+                                                        style=avatar_style
+                                                        title="Belum ada foto — klik untuk unggah foto siswa"
+                                                        on:click=move |_| open_edit_siswa()
+                                                    >{if initials.is_empty() { "S".to_string() } else { initials }}</span>
+                                                }.into_any(),
+                                            }}
+                                        </td>
                                         <td>{s.nis}</td>
                                         <td>{s.nisn}</td>
                                         <td><strong>{s.nama}</strong></td>
@@ -365,30 +445,7 @@ pub fn MasterSiswaPage() -> impl IntoView {
                                         <td>{s.username}</td>
                                         <td class="td-aksi">
                                             <div class="aksi-row">
-                                                <button type="button" class="btn aksi-btn btn-outline" on:click=move |_| {
-                                                    spawn_local(async move {
-                                                        let url = format!("/api/v1/master/siswa/{sid}");
-                                                        if let Ok(res) = api_get::<SiswaDetail>(&url).await {
-                                                            if let Some(d) = res.data {
-                                                                edit_id.set(Some(d.id_siswa));
-                                                                nis.set(d.nis);
-                                                                nisn.set(d.nisn);
-                                                                nama.set(d.nama);
-                                                                jk.set(d.jenis_kelamin.unwrap_or_else(|| "L".into()));
-                                                                username.set(d.username);
-                                                                password.set(String::new());
-                                                                agama.set(d.agama.unwrap_or_default());
-                                                                hp.set(d.hp.unwrap_or_default());
-                                                                alamat.set(d.alamat.unwrap_or_default());
-                                                                nama_ayah.set(d.nama_ayah.unwrap_or_default());
-                                                                nama_ibu.set(d.nama_ibu.unwrap_or_default());
-                                                                id_kelas.set(d.id_kelas.unwrap_or(0));
-                                                                foto.set(d.foto);
-                                                                show_form.set(true);
-                                                            }
-                                                        }
-                                                    });
-                                                }>"Edit"</button>
+                                                <button type="button" class="btn aksi-btn btn-outline" on:click=move |_| open_edit_siswa()>"Edit"</button>
                                                 <button type="button" class="btn aksi-btn btn-danger" on:click=move |_| {
                                                     let csrf = ctx.csrf_token();
                                                     let body = BulkIdsRequest { ids: vec![sid] };
@@ -410,6 +467,71 @@ pub fn MasterSiswaPage() -> impl IntoView {
                         </tbody>
                     </table>
                 </div>
+
+                <Show when=move || preview_foto.get().is_some()>
+                    {move || preview_foto.get().map(|(sid, nm, nis_txt, url)| view! {
+                        <div
+                            class="modal-overlay"
+                            on:click=move |ev| {
+                                if ev.target() == ev.current_target() {
+                                    preview_foto.set(None);
+                                }
+                            }
+                        >
+                            <div class="modal-box" style="max-width:400px;">
+                                <div class="modal-head">
+                                    <h3>{format!("Foto Siswa — {nm}")}</h3>
+                                    <button type="button" class="btn btn-sm btn-outline" on:click=move |ev| {
+                                        ev.stop_propagation();
+                                        preview_foto.set(None);
+                                    }>"×"</button>
+                                </div>
+                                <div class="modal-body" style="text-align:center;">
+                                    <img
+                                        src=url
+                                        alt=nm.clone()
+                                        style="max-width:100%; max-height:360px; border-radius:10px; border:1px solid var(--border); object-fit:contain;"
+                                    />
+                                    <div style="margin-top:0.55rem; font-size:0.82rem; color:var(--muted);">
+                                        {format!("NIS: {nis_txt}")}
+                                    </div>
+                                </div>
+                                <div class="modal-foot">
+                                    <button type="button" class="btn btn-outline" on:click=move |ev| {
+                                        ev.stop_propagation();
+                                        preview_foto.set(None);
+                                    }>"Tutup"</button>
+                                    <button type="button" class="btn btn-primary" on:click=move |ev| {
+                                        ev.stop_propagation();
+                                        preview_foto.set(None);
+                                        spawn_local(async move {
+                                            let url = format!("/api/v1/master/siswa/{sid}");
+                                            if let Ok(res) = api_get::<SiswaDetail>(&url).await {
+                                                if let Some(d) = res.data {
+                                                    edit_id.set(Some(d.id_siswa));
+                                                    nis.set(d.nis);
+                                                    nisn.set(d.nisn);
+                                                    nama.set(d.nama);
+                                                    jk.set(d.jenis_kelamin.unwrap_or_else(|| "L".into()));
+                                                    username.set(d.username);
+                                                    password.set(String::new());
+                                                    agama.set(d.agama.unwrap_or_default());
+                                                    hp.set(d.hp.unwrap_or_default());
+                                                    alamat.set(d.alamat.unwrap_or_default());
+                                                    nama_ayah.set(d.nama_ayah.unwrap_or_default());
+                                                    nama_ibu.set(d.nama_ibu.unwrap_or_default());
+                                                    id_kelas.set(d.id_kelas.unwrap_or(0));
+                                                    foto.set(d.foto);
+                                                    show_form.set(true);
+                                                }
+                                            }
+                                        });
+                                    }>"Ganti / Kelola Foto"</button>
+                                </div>
+                            </div>
+                        </div>
+                    })}
+                </Show>
 
                 <div style="display:flex; gap:0.5rem; margin-top:0.85rem; align-items:center;">
                     <button class="btn btn-sm btn-outline" disabled={move || page.get() <= 1} on:click=move |_| page.update(|p| *p = p.saturating_sub(1).max(1))>"← Sebelumnya"</button>

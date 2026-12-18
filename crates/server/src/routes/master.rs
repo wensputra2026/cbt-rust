@@ -780,7 +780,7 @@ pub async fn get_siswa_list(
 ) -> AppResult<Json<ApiResponse<PaginatedResponse<SiswaListRow>>>> {
     let page = q.page.unwrap_or(1).max(1);
     let per_page = q.per_page.unwrap_or(25).clamp(1, 200);
-    let (items, total) = siswa_repo::list_siswa(
+    let (mut items, total) = siswa_repo::list_siswa(
         &state.db,
         q.q.as_deref().unwrap_or(""),
         q.id_kelas,
@@ -789,6 +789,13 @@ pub async fn get_siswa_list(
         per_page,
     )
     .await?;
+    for item in &mut items {
+        item.foto = siswa_repo::resolve_siswa_foto_url(
+            item.foto.as_deref(),
+            &state.config.rust_uploads_dir,
+            &state.config.legacy_uploads_dir,
+        );
+    }
     let total_pages = (total.div_ceil(per_page as u64)).max(1) as u32;
     Ok(Json(ApiResponse::ok(
         PaginatedResponse {
@@ -807,7 +814,12 @@ pub async fn get_siswa_detail(
     Path(id_siswa): Path<i32>,
     RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<SiswaDetail>>> {
-    let detail = siswa_repo::get_siswa_detail(&state.db, id_siswa).await?;
+    let mut detail = siswa_repo::get_siswa_detail(&state.db, id_siswa).await?;
+    detail.foto = siswa_repo::resolve_siswa_foto_url(
+        detail.foto.as_deref(),
+        &state.config.rust_uploads_dir,
+        &state.config.legacy_uploads_dir,
+    );
     Ok(Json(ApiResponse::ok(detail, "OK")))
 }
 
