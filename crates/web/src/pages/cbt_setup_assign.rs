@@ -336,11 +336,12 @@ pub fn CbtSesiSiswaPage() -> impl IntoView {
                         <tbody>
                             {move || {
                                 let list = rows.get();
-                                let p_opt = payload.get();
-                                if list.is_empty() || p_opt.is_none() {
+                                let Some(p) = payload.get() else {
+                                    return view! { <tr><td colspan="5" style="text-align:center; color:var(--muted);">"Pilih kelas untuk mengatur ruang dan sesi peserta."</td></tr> }.into_any();
+                                };
+                                if list.is_empty() {
                                     view! { <tr><td colspan="5" style="text-align:center; color:var(--muted);">"Pilih kelas untuk mengatur ruang dan sesi peserta."</td></tr> }.into_any()
                                 } else {
-                                    let p = p_opt.unwrap();
                                     let mut ruang_opts = vec![SelectOption::new("0", "-- Pilih Ruang --")];
                                     ruang_opts.extend(p.ruang_list.into_iter().map(|ru| {
                                         SelectOption::new(ru.id_ruang.to_string(), ru.nama_ruang)

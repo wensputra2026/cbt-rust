@@ -172,15 +172,19 @@ pub fn SiswaProfilePage() -> impl IntoView {
 pub fn WaliSiswaPage() -> impl IntoView {
     let payload = RwSignal::new(Option::<WaliPayload>::None);
     let selected_kls = RwSignal::new(0i32);
+    let err_msg = RwSignal::new(Option::<String>::None);
 
     Effect::new(move |_| {
         let k = selected_kls.get();
         spawn_local(async move {
             let url = format!("/api/v1/wali?id_kelas={k}");
-            if let Ok(res) = api_get::<WaliPayload>(&url).await {
-                if res.success {
+            match api_get::<WaliPayload>(&url).await {
+                Ok(res) if res.success => {
+                    err_msg.set(None);
                     payload.set(res.data);
                 }
+                Ok(res) => err_msg.set(Some(res.message)),
+                Err(e) => err_msg.set(Some(e)),
             }
         });
     });
@@ -189,6 +193,7 @@ pub fn WaliSiswaPage() -> impl IntoView {
         <div class="card">
             <div class="card-header blue"><span>"Wali Kelas — Daftar Siswa Binaan"</span></div>
             <div class="card-body">
+                {move || err_msg.get().map(|m| view! { <div class="alert alert-error">{m}</div> })}
                 <div class="toolbar">
                     <div style="min-width:250px;">
                         <SearchSelect
@@ -262,20 +267,24 @@ pub fn WaliStrukturPage() -> impl IntoView {
         let k = selected_kls.get();
         spawn_local(async move {
             let url = format!("/api/v1/wali?id_kelas={k}");
-            if let Ok(res) = api_get::<WaliPayload>(&url).await {
-                if let Some(d) = res.data {
-                    if let Some(ref st) = d.struktur {
-                        ketua.set(st.ketua.unwrap_or(0));
-                        wakil.set(st.wakil_ketua.unwrap_or(0));
-                        sek1.set(st.sekretaris_1.unwrap_or(0));
-                        sek2.set(st.sekretaris_2.unwrap_or(0));
-                        ben1.set(st.bendahara_1.unwrap_or(0));
-                        ben2.set(st.bendahara_2.unwrap_or(0));
-                        keam.set(st.sie_keamanan.unwrap_or(0));
-                        keb.set(st.sie_kebersihan.unwrap_or(0));
+            match api_get::<WaliPayload>(&url).await {
+                Ok(res) if res.success => {
+                    if let Some(d) = res.data {
+                        if let Some(ref st) = d.struktur {
+                            ketua.set(st.ketua.unwrap_or(0));
+                            wakil.set(st.wakil_ketua.unwrap_or(0));
+                            sek1.set(st.sekretaris_1.unwrap_or(0));
+                            sek2.set(st.sekretaris_2.unwrap_or(0));
+                            ben1.set(st.bendahara_1.unwrap_or(0));
+                            ben2.set(st.bendahara_2.unwrap_or(0));
+                            keam.set(st.sie_keamanan.unwrap_or(0));
+                            keb.set(st.sie_kebersihan.unwrap_or(0));
+                        }
+                        payload.set(Some(d));
                     }
-                    payload.set(Some(d));
                 }
+                Ok(res) => msg.set(Some((false, res.message))),
+                Err(e) => msg.set(Some((false, e))),
             }
         });
     });
@@ -368,8 +377,9 @@ pub fn WaliStrukturPage() -> impl IntoView {
                                 sie_kebersihan: opt(keb.get()),
                             };
                             spawn_local(async move {
-                                if let Ok(res) = api_post::<_, ()>("/api/v1/wali/struktur", &req, csrf.as_deref()).await {
-                                    msg.set(Some((res.success, res.message)));
+                                match api_post::<_, ()>("/api/v1/wali/struktur", &req, csrf.as_deref()).await {
+                                    Ok(res) => msg.set(Some((res.success, res.message))),
+                                    Err(e) => msg.set(Some((false, e))),
                                 }
                             });
                         }>"Simpan Struktur Kelas"</button>
@@ -397,10 +407,10 @@ pub fn WaliCatatanPage() -> impl IntoView {
         let k = selected_kls.get();
         spawn_local(async move {
             let url = format!("/api/v1/wali?id_kelas={k}");
-            if let Ok(res) = api_get::<WaliPayload>(&url).await {
-                if res.success {
-                    payload.set(res.data);
-                }
+            match api_get::<WaliPayload>(&url).await {
+                Ok(res) if res.success => payload.set(res.data),
+                Ok(res) => msg.set(Some((false, res.message))),
+                Err(e) => msg.set(Some((false, e))),
             }
         });
     });
@@ -485,19 +495,33 @@ pub fn WaliCatatanPage() -> impl IntoView {
                         <div style="display:flex; gap:0.5rem; margin-bottom:1.15rem;">
                             <input class="input" placeholder="Tulis catatan pembinaan..." prop:value=move || cat_text.get() on:input=move |ev| cat_text.set(event_target_value(&ev)) />
                             <button class="btn btn-primary" on:click=move |_| {
+                                let txt = cat_text.get_untracked();
+                                if txt.trim().is_empty() {
+                                    msg.set(Some((false, "Isi catatan pembinaan tidak boleh kosong.".into())));
+                                    return;
+                                }
+                                if cur_kls <= 0 {
+                                    msg.set(Some((false, "Pilih kelas terlebih dahulu.".into())));
+                                    return;
+                                }
                                 let csrf = ctx.csrf_token();
                                 let req = SaveWaliCatatanRequest {
                                     id_kelas: cur_kls,
                                     cat_type: cat_type.get(),
                                     level: cat_level.get(),
                                     id_siswa: (cat_type.get() == 2 && cat_siswa.get() > 0).then_some(cat_siswa.get()),
-                                    text: cat_text.get(),
+                                    text: txt,
                                 };
                                 spawn_local(async move {
-                                    if let Ok(res) = api_post::<_, i32>("/api/v1/wali/catatan", &req, csrf.as_deref()).await {
-                                        msg.set(Some((res.success, res.message)));
-                                        cat_text.set(String::new());
-                                        reload.update(|n| *n += 1);
+                                    match api_post::<_, i32>("/api/v1/wali/catatan", &req, csrf.as_deref()).await {
+                                        Ok(res) => {
+                                            msg.set(Some((res.success, res.message)));
+                                            if res.success {
+                                                cat_text.set(String::new());
+                                                reload.update(|n| *n += 1);
+                                            }
+                                        }
+                                        Err(e) => msg.set(Some((false, e))),
                                     }
                                 });
                             }>"+ Tambah Catatan"</button>
@@ -519,9 +543,12 @@ pub fn WaliCatatanPage() -> impl IntoView {
                                                         let csrf = ctx.csrf_token();
                                                         spawn_local(async move {
                                                             let url = format!("/api/v1/wali/catatan/{cid}");
-                                                            if let Ok(res) = api_delete::<()>(&url, csrf.as_deref()).await {
-                                                                msg.set(Some((res.success, res.message)));
-                                                                reload.update(|n| *n += 1);
+                                                            match api_delete::<()>(&url, csrf.as_deref()).await {
+                                                                Ok(res) => {
+                                                                    msg.set(Some((res.success, res.message)));
+                                                                    if res.success { reload.update(|n| *n += 1); }
+                                                                }
+                                                                Err(e) => msg.set(Some((false, e))),
                                                             }
                                                         });
                                                     }>"Hapus"</button>

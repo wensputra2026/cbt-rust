@@ -616,6 +616,9 @@ pub fn CbtBankDetailPage() -> impl IntoView {
                                             let is_last = idx + 1 >= total_in_tab;
 
                                             let move_soal = move |mut ids: Vec<i32>, a: usize, b_idx: usize| {
+                                                if a >= ids.len() || b_idx >= ids.len() || a == b_idx {
+                                                    return;
+                                                }
                                                 ids.swap(a, b_idx);
                                                 let csrf = ctx.csrf_token();
                                                 reordering.set(true);
@@ -668,7 +671,7 @@ pub fn CbtBankDetailPage() -> impl IntoView {
                                                                 class="btn btn-sm btn-outline"
                                                                 title="Naikkan urutan nomor"
                                                                 disabled=is_first || reordering.get()
-                                                                on:click=move |_| move_soal(ids_up.clone(), idx, idx - 1)
+                                                                on:click=move |_| move_soal(ids_up.clone(), idx, idx.saturating_sub(1))
                                                             >"↑"</button>
                                                             <button
                                                                 type="button"

@@ -8,6 +8,16 @@ use cbt_shared::master::BulkIdsRequest;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
+fn today_ymd() -> String {
+    let d = web_sys::js_sys::Date::new_0();
+    format!(
+        "{:04}-{:02}-{:02}",
+        d.get_full_year(),
+        d.get_month() + 1,
+        d.get_date()
+    )
+}
+
 #[component]
 pub fn CbtJadwalPage() -> impl IntoView {
     let ctx = expect_context::<AppContext>();
@@ -21,8 +31,9 @@ pub fn CbtJadwalPage() -> impl IntoView {
     let edit_id = RwSignal::new(Option::<i32>::None);
     let id_bank = RwSignal::new(0i32);
     let id_jenis = RwSignal::new(0i32);
-    let tgl_mulai = RwSignal::new("2026-12-09".to_string());
-    let tgl_selesai = RwSignal::new("2026-12-09".to_string());
+    let init_today = today_ymd();
+    let tgl_mulai = RwSignal::new(init_today.clone());
+    let tgl_selesai = RwSignal::new(init_today);
     let durasi = RwSignal::new(90i32);
     let jam_ke = RwSignal::new(1i32);
     let jarak = RwSignal::new(10i32);
@@ -85,8 +96,26 @@ pub fn CbtJadwalPage() -> impl IntoView {
             <div class="card-header blue">
                 <span>"Jadwal Ujian CBT"</span>
                 <button class="btn btn-sm btn-primary" on:click=move |_| {
-                    edit_id.set(None);
-                    show_form.update(|v| *v = !*v);
+                    let will_open = !show_form.get_untracked();
+                    if will_open {
+                        let td = today_ymd();
+                        edit_id.set(None);
+                        id_bank.set(0);
+                        id_jenis.set(0);
+                        tgl_mulai.set(td.clone());
+                        tgl_selesai.set(td);
+                        durasi.set(90);
+                        jam_ke.set(1);
+                        jarak.set(10);
+                        acak_soal.set(true);
+                        acak_opsi.set(true);
+                        token.set(true);
+                        hasil_tampil.set(true);
+                        reset_login.set(false);
+                        pelanggaran.set(true);
+                        status.set(true);
+                    }
+                    show_form.set(will_open);
                 }>{move || if show_form.get() { "Tutup Form" } else { "+ Tambah Jadwal" }}</button>
             </div>
             <div class="card-body">

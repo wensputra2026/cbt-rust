@@ -87,6 +87,10 @@ pub fn DashboardPage() -> impl IntoView {
                                     "user-tie" => "user-tie",
                                     "chalkboard" => "chalkboard",
                                     "book" => "book",
+                                    "folder" => "folder",
+                                    "calendar" => "calendar",
+                                    "award" => "award",
+                                    "file-text" => "file-text",
                                     _ => "dashboard",
                                 };
                                 view! {
@@ -120,6 +124,9 @@ pub fn DashboardPage() -> impl IntoView {
                                                 "clock" => "clock",
                                                 "folder" => "folder",
                                                 "calendar" => "calendar",
+                                                "file-text" => "file-text",
+                                                "award" => "award",
+                                                "users" => "users",
                                                 _ => "clipboard",
                                             };
                                             view! {
@@ -184,45 +191,57 @@ pub fn DashboardPage() -> impl IntoView {
                             </div>
                         </div>
 
-                        <div class="grid-2">
+                        <div class={if role == Some(UserRole::Admin) { "grid-2" } else { "" }}>
                             <div class="card">
-                                <div class="card-header blue">"Log Aktifitas — GURU & ADMIN"</div>
+                                <div class="card-header blue">
+                                    {if role == Some(UserRole::Admin) { "Log Aktifitas — GURU & ADMIN" } else { "Log Aktifitas Saya" }}
+                                </div>
                                 <div class="card-body">
                                     <div class="table-wrap">
                                         <table class="tbl">
                                             <thead><tr><th>"Waktu"</th><th>"Pengguna"</th><th>"Aktivitas"</th></tr></thead>
                                             <tbody>
-                                                {d.logs_staff.into_iter().map(|l| view! {
-                                                    <tr>
-                                                        <td style="white-space:nowrap;">{l.log_time}</td>
-                                                        <td>{l.nama}</td>
-                                                        <td>{l.log_desc}</td>
-                                                    </tr>
-                                                }).collect_view()}
+                                                {if d.logs_staff.is_empty() {
+                                                    view! { <tr><td colspan="3" style="text-align:center; color:var(--muted);">"Belum ada log aktivitas."</td></tr> }.into_any()
+                                                } else {
+                                                    d.logs_staff.into_iter().map(|l| view! {
+                                                        <tr>
+                                                            <td style="white-space:nowrap;">{l.log_time}</td>
+                                                            <td>{l.nama}</td>
+                                                            <td>{l.log_desc}</td>
+                                                        </tr>
+                                                    }).collect_view().into_any()
+                                                }}
                                             </tbody>
                                         </table>
                                     </div>
                                 </div>
                             </div>
-                            <div class="card">
-                                <div class="card-header purple">"Log Aktifitas — SISWA"</div>
-                                <div class="card-body">
-                                    <div class="table-wrap">
-                                        <table class="tbl">
-                                            <thead><tr><th>"Waktu"</th><th>"Siswa"</th><th>"Aktivitas"</th></tr></thead>
-                                            <tbody>
-                                                {d.logs_siswa.into_iter().map(|l| view! {
-                                                    <tr>
-                                                        <td style="white-space:nowrap;">{l.log_time}</td>
-                                                        <td>{l.nama}</td>
-                                                        <td>{l.log_desc}</td>
-                                                    </tr>
-                                                }).collect_view()}
-                                            </tbody>
-                                        </table>
+                            {(role == Some(UserRole::Admin)).then(|| view! {
+                                <div class="card">
+                                    <div class="card-header purple">"Log Aktifitas — SISWA"</div>
+                                    <div class="card-body">
+                                        <div class="table-wrap">
+                                            <table class="tbl">
+                                                <thead><tr><th>"Waktu"</th><th>"Siswa"</th><th>"Aktivitas"</th></tr></thead>
+                                                <tbody>
+                                                    {if d.logs_siswa.is_empty() {
+                                                        view! { <tr><td colspan="3" style="text-align:center; color:var(--muted);">"Belum ada log aktivitas siswa."</td></tr> }.into_any()
+                                                    } else {
+                                                        d.logs_siswa.into_iter().map(|l| view! {
+                                                            <tr>
+                                                                <td style="white-space:nowrap;">{l.log_time}</td>
+                                                                <td>{l.nama}</td>
+                                                                <td>{l.log_desc}</td>
+                                                            </tr>
+                                                        }).collect_view().into_any()
+                                                    }}
+                                                </tbody>
+                                            </table>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
+                            })}
                         </div>
                     }.into_any()
                 }

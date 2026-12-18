@@ -560,6 +560,9 @@ pub fn KurmerTpPage() -> impl IntoView {
                         </div>
                         <form on:submit=on_save>
                             <div class="modal-body" style="display:grid; gap:0.85rem;">
+                                {move || msg.get().and_then(|(ok, m)| (!ok).then(|| view! {
+                                    <div class="alert alert-error" style="margin:0; font-size:0.82rem;">{m}</div>
+                                }))}
                                 <div class="form-group">
                                     <label>"Mata Pelajaran"</label>
                                     <SearchSelect
@@ -1550,7 +1553,7 @@ pub fn DbSyncPage() -> impl IntoView {
     let running = RwSignal::new(false);
     let last_result = RwSignal::new(Option::<SyncRunResult>::None);
 
-    let source_url = RwSignal::new("https://server.smanben.sch.id".to_string());
+    let source_url = RwSignal::new(String::new());
     let mode = RwSignal::new("benlutu_api".to_string());
     let api_token = RwSignal::new(String::new());
     let username = RwSignal::new(String::new());
@@ -1564,8 +1567,13 @@ pub fn DbSyncPage() -> impl IntoView {
             match api_get::<SyncPagePayload>("/api/v1/sync/status").await {
                 Ok(res) if res.success => {
                     if let Some(d) = res.data {
-                        if !d.default_url.is_empty() && source_url.get_untracked().is_empty() {
-                            source_url.set(d.default_url.clone());
+                        if source_url.get_untracked().is_empty() {
+                            let def = if !d.default_url.trim().is_empty() {
+                                d.default_url.clone()
+                            } else {
+                                "https://server.smanben.sch.id".to_string()
+                            };
+                            source_url.set(def);
                         }
                         page_data.set(Some(d));
                     }

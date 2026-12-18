@@ -404,7 +404,7 @@ pub struct CetakQuery {
 pub async fn get_cetak(
     State(state): State<Arc<AppState>>,
     Query(q): Query<CetakQuery>,
-    RequireAdminOrGuru(sess): RequireAdminOrGuru,
+    RequireAdmin(sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<CetakPayload>>> {
     let data = cbt_eval_repo::get_cetak_payload(
         &state.db,

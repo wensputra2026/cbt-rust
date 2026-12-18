@@ -1,4 +1,6 @@
-use crate::auth::middleware::{extract_client_ip, extract_user_agent, RequireAdminOrGuru};
+use crate::auth::middleware::{
+    extract_client_ip, extract_user_agent, RequireAdmin, RequireAdminOrGuru,
+};
 use crate::db::{auth_repo, cbt_bank_repo};
 use crate::docx_parser::{build_bank_soals_docx, build_docx_preview};
 use crate::error::{AppError, AppResult};
@@ -613,7 +615,7 @@ pub struct RuangSesiQuery {
 pub async fn get_aktivasi(
     State(state): State<Arc<AppState>>,
     Query(q): Query<RuangSesiQuery>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<AktivasiPayload>>> {
     let data = cbt_bank_repo::get_aktivasi_payload(&state.db, q.id_ruang, q.id_sesi).await?;
     Ok(Json(ApiResponse::ok(data, "OK")))
@@ -622,7 +624,7 @@ pub async fn get_aktivasi(
 pub async fn post_bulk_activate(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    RequireAdminOrGuru(sess): RequireAdminOrGuru,
+    RequireAdmin(sess): RequireAdmin,
     Json(req): Json<BulkActivateRequest>,
 ) -> AppResult<Json<ApiResponse<u64>>> {
     let count = cbt_bank_repo::bulk_activate_peserta(&state.db, &req).await?;

@@ -298,6 +298,9 @@ pub fn UserAdminPage() -> impl IntoView {
                         }>"×"</button>
                     </div>
                     <form on:submit=on_create class="modal-body" style="display:grid; gap:0.75rem;">
+                        {move || flash.get().and_then(|(ok, m)| (!ok).then(|| view! {
+                            <div class="alert alert-error" style="margin:0; font-size:0.82rem;">{m}</div>
+                        }))}
                         <div>
                             <label class="label">"Username *"</label>
                             <input class="input" required prop:value=move || c_user.get() on:input=move |ev| c_user.set(event_target_value(&ev)) />
@@ -348,6 +351,9 @@ pub fn UserAdminPage() -> impl IntoView {
                         }>"×"</button>
                     </div>
                     <form on:submit=on_edit_info class="modal-body" style="display:grid; gap:0.75rem;">
+                        {move || flash.get().and_then(|(ok, m)| (!ok).then(|| view! {
+                            <div class="alert alert-error" style="margin:0; font-size:0.82rem;">{m}</div>
+                        }))}
                         <div>
                             <label class="label">"Nama Depan *"</label>
                             <input class="input" required prop:value=move || e_first.get() on:input=move |ev| e_first.set(event_target_value(&ev)) />
@@ -388,6 +394,9 @@ pub fn UserAdminPage() -> impl IntoView {
                         }>"×"</button>
                     </div>
                     <form on:submit=on_reset_admin class="modal-body" style="display:grid; gap:0.75rem;">
+                        {move || flash.get().and_then(|(ok, m)| (!ok).then(|| view! {
+                            <div class="alert alert-error" style="margin:0; font-size:0.82rem;">{m}</div>
+                        }))}
                         <div>
                             <label class="label">"Username"</label>
                             <input class="input" required prop:value=move || r_user.get() on:input=move |ev| r_user.set(event_target_value(&ev)) />
@@ -424,6 +433,9 @@ pub fn UserAdminPage() -> impl IntoView {
                         }>"×"</button>
                     </div>
                     <form on:submit=on_change_my_pass class="modal-body" style="display:grid; gap:0.75rem;">
+                        {move || flash.get().and_then(|(ok, m)| (!ok).then(|| view! {
+                            <div class="alert alert-error" style="margin:0; font-size:0.82rem;">{m}</div>
+                        }))}
                         <div>
                             <label class="label">"Password Lama *"</label>
                             <input class="input" type="password" required prop:value=move || cp_old.get() on:input=move |ev| cp_old.set(event_target_value(&ev)) />
@@ -702,6 +714,9 @@ pub fn UserGuruPage() -> impl IntoView {
                         }>"×"</button>
                     </div>
                     <form on:submit=on_reset_guru class="modal-body" style="display:grid; gap:0.75rem;">
+                        {move || flash.get().and_then(|(ok, m)| (!ok).then(|| view! {
+                            <div class="alert alert-error" style="margin:0; font-size:0.82rem;">{m}</div>
+                        }))}
                         <div>
                             <label class="label">"Username Login *"</label>
                             <input class="input" required prop:value=move || r_user.get() on:input=move |ev| r_user.set(event_target_value(&ev)) />
@@ -1112,6 +1127,9 @@ pub fn UserSiswaPage() -> impl IntoView {
                         }>"×"</button>
                     </div>
                     <form on:submit=on_reset_siswa class="modal-body" style="display:grid; gap:0.75rem;">
+                        {move || flash.get().and_then(|(ok, m)| (!ok).then(|| view! {
+                            <div class="alert alert-error" style="margin:0; font-size:0.82rem;">{m}</div>
+                        }))}
                         <div>
                             <label class="label">"Username Login *"</label>
                             <input class="input" required prop:value=move || r_user.get() on:input=move |ev| r_user.set(event_target_value(&ev)) />

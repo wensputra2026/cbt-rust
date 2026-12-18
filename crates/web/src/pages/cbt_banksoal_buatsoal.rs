@@ -1356,6 +1356,9 @@ pub fn CbtBuatSoalPage() -> impl IntoView {
                         </div>
                         <form on:submit=on_ai_assist_submit>
                             <div class="modal-body" style="display:grid; gap:0.85rem;">
+                                {move || msg.get().and_then(|(ok, m)| (!ok).then(|| view! {
+                                    <div class="alert alert-error" style="margin:0; font-size:0.82rem;">{m}</div>
+                                }))}
                                 <div class="alert alert-ok" style="margin:0; background:#eff6ff; color:#1e3a8a; border-color:#93c5fd; font-size:0.8rem;">
                                     "Draf hasil AI akan diisikan ke form editor di halaman ini dan BELUM tersimpan ke database. Anda wajib memeriksa/mengedit isi, opsi, kunci, dan rubrik lalu menekan tombol '💾 Simpan Soal'."
                                 </div>

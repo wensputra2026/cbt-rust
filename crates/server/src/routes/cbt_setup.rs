@@ -1,4 +1,4 @@
-use crate::auth::middleware::{extract_client_ip, extract_user_agent, RequireAdmin, RequireAdminOrGuru};
+use crate::auth::middleware::{extract_client_ip, extract_user_agent, RequireAdmin};
 use crate::db::{auth_repo, cbt_setup_repo};
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -22,7 +22,7 @@ use validator::Validate;
 
 pub async fn get_jenis(
     State(state): State<Arc<AppState>>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<Vec<CbtJenisItem>>>> {
     let items = cbt_setup_repo::list_cbt_jenis(&state.db).await?;
     Ok(Json(ApiResponse::ok(items, "OK")))
@@ -54,7 +54,7 @@ pub async fn post_delete_jenis(
 
 pub async fn get_sesi(
     State(state): State<Arc<AppState>>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<Vec<CbtSesiItem>>>> {
     let items = cbt_setup_repo::list_cbt_sesi(&state.db).await?;
     Ok(Json(ApiResponse::ok(items, "OK")))
@@ -86,7 +86,7 @@ pub async fn post_delete_sesi(
 
 pub async fn get_ruang(
     State(state): State<Arc<AppState>>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<Vec<CbtRuangItem>>>> {
     let items = cbt_setup_repo::list_cbt_ruang(&state.db).await?;
     Ok(Json(ApiResponse::ok(items, "OK")))
@@ -124,7 +124,7 @@ pub struct KelasQuery {
 pub async fn get_nomor_peserta(
     State(state): State<Arc<AppState>>,
     Query(q): Query<KelasQuery>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<NomorPesertaPayload>>> {
     let data = cbt_setup_repo::get_nomor_peserta_payload(&state.db, q.id_kelas).await?;
     Ok(Json(ApiResponse::ok(data, "OK")))
@@ -193,7 +193,7 @@ pub async fn post_reset_nomor_peserta(
 pub async fn get_sesi_siswa(
     State(state): State<Arc<AppState>>,
     Query(q): Query<KelasQuery>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<SesiSiswaPayload>>> {
     let data = cbt_setup_repo::get_sesi_siswa_payload(&state.db, q.id_kelas).await?;
     Ok(Json(ApiResponse::ok(data, "OK")))
@@ -233,7 +233,7 @@ pub struct JadwalFilterQuery {
 pub async fn get_alokasi(
     State(state): State<Arc<AppState>>,
     Query(q): Query<JadwalFilterQuery>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<CbtAlokasiPayload>>> {
     let data =
         cbt_setup_repo::get_alokasi_payload(&state.db, q.id_jenis, q.tanggal.as_deref()).await?;
@@ -280,7 +280,7 @@ pub async fn post_save_pengawas(
 
 pub async fn get_token_manage(
     State(state): State<Arc<AppState>>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<TokenInfo>>> {
     let tok = cbt_setup_repo::get_or_rotate_token(&state.db, true).await?;
     Ok(Json(ApiResponse::ok(tok, "OK")))

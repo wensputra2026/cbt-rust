@@ -222,7 +222,7 @@ async fn parity_rbac_admin_guru_wali_siswa_and_csrf() {
     .await;
     assert_eq!(guru_post_tok.status, 403);
 
-    // CRIT-01: Guru mencoba nonaktifkan Admin (id=1) via /cbt/activate wajib 0 row affected
+    // CRIT-01: Guru ditolak mengakses /cbt/activate (403 Forbidden), dan bahkan Admin tidak bisa menonaktifkan akun Admin (id=1) -> 0 row affected
     let guru_deact_admin = http_call(
         &addr,
         Method::POST,
@@ -232,9 +232,47 @@ async fn parity_rbac_admin_guru_wali_siswa_and_csrf() {
         Some(r#"{"user_ids":[1],"active":false}"#),
     )
     .await;
-    assert_eq!(guru_deact_admin.status, 200);
-    let deact_j: Value = serde_json::from_str(&guru_deact_admin.body).unwrap();
+    assert_eq!(guru_deact_admin.status, 403, "Guru harus ditolak 403 pada /cbt/activate");
+
+    let admin_deact_admin = http_call(
+        &addr,
+        Method::POST,
+        "/api/v1/cbt/activate",
+        Some(&admin.session_id),
+        Some(&admin.csrf_token),
+        Some(r#"{"user_ids":[1],"active":false}"#),
+    )
+    .await;
+    assert_eq!(admin_deact_admin.status, 200);
+    let deact_j: Value = serde_json::from_str(&admin_deact_admin.body).unwrap();
     assert_eq!(deact_j["data"].as_u64(), Some(0), "CRIT-01: Admin account must NEVER be deactivated via /cbt/activate");
+
+    // Verifikasi semua endpoint Admin-only menolak Guru dengan 403 Forbidden (Zero RBAC Leak!)
+    for admin_only_ep in [
+        "/api/v1/master/kelas",
+        "/api/v1/cbt/jenis",
+        "/api/v1/cbt/sesi",
+        "/api/v1/cbt/ruang",
+        "/api/v1/cbt/nomor-peserta?id_kelas=15",
+        "/api/v1/cbt/sesi-siswa?id_kelas=15",
+        "/api/v1/cbt/alokasi",
+        "/api/v1/cbt/token",
+        "/api/v1/cbt/cetak",
+        "/api/v1/cbt/activate",
+        "/api/v1/elearning/jadwal",
+        "/api/v1/elearning/perpustakaan",
+        "/api/v1/elearning/logs",
+        "/api/v1/elearning/rekap",
+        "/api/v1/rapor",
+        "/api/v1/sync/export",
+    ] {
+        let r = http_call(&addr, Method::GET, admin_only_ep, Some(&guru_non_wali.session_id), None, None).await;
+        assert_eq!(
+            r.status, 403,
+            "RBAC Leak: Guru seharusnya mendapat 403 pada {admin_only_ep}, dapat {} {}",
+            r.status, r.body
+        );
+    }
 
     // Guru logs & dashboard: 200 dan ter-scope ke akun sendiri (tanpa bocoran log Admin)
     let guru_logs = http_call(
@@ -3040,7 +3078,63 @@ async fn parity_kurmer_tp_teacher_subject_scoping() {
 
 #[tokio::test]
 async fn parity_kurmer_tp_ai_generator_and_batch_save() {
-    let (addr, state) = boot_test_server().await;
+    // Gunakan mock Gemini API v1beta lokal agar pengujian deterministik & tidak bergantung jaringan eksternal
+    let mock_router = axum::Router::new().route(
+        "/v1beta/models/{model_action}",
+        axum::routing::post(
+            |headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| async move {
+                assert_eq!(
+                    headers.get("x-goog-api-key").and_then(|v| v.to_str().ok()),
+                    Some("test-tp-gemini-key")
+                );
+                assert_eq!(
+                    body.pointer("/generationConfig/responseMimeType").and_then(|v| v.as_str()),
+                    Some("application/json")
+                );
+                let inner = serde_json::json!({
+                    "items": [
+                        {
+                            "kode_tp": "SEJ.MOCK.1",
+                            "deskripsi_tp": "Peserta didik mampu menganalisis strategi perjuangan diplomasi Indonesia dalam mempertahankan kemerdekaan 1945-1949.",
+                            "kktp_min": 75.0,
+                            "alasan_singkat": "Analisis kritis perundingan diplomasi."
+                        },
+                        {
+                            "kode_tp": "SEJ.MOCK.2",
+                            "deskripsi_tp": "Mengevaluasi latar belakang dan dampak Konferensi Asia Afrika 1955 terhadap geopolitik dunia.",
+                            "kktp_min": 76.0,
+                            "alasan_singkat": "Evaluasi kontribusi Indonesia pada KAA 1955."
+                        }
+                    ]
+                });
+                axum::Json(serde_json::json!({
+                    "candidates": [{
+                        "content": { "parts": [{ "text": inner.to_string() }] }
+                    }]
+                }))
+            },
+        ),
+    );
+    let mock_l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = mock_l.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(mock_l, mock_router).await;
+    });
+
+    let mut cfg = AppConfig::from_env();
+    cfg.ai_provider = "gemini".into();
+    cfg.ai_api_base_url = format!("http://{mock_addr}/v1beta");
+    cfg.ai_api_key = "test-tp-gemini-key".into();
+    cfg.ai_model_generator = "gemini-3.5-flash".into();
+    let pool = db::init_pool(&cfg).await.unwrap();
+    let state = Arc::new(AppState::new(cfg, pool, None));
+    let app = routes::build_router(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
     let guru = create_session(
         &state,
         91,
@@ -3076,14 +3170,7 @@ async fn parity_kurmer_tp_ai_generator_and_batch_save() {
             ));
         }
 
-        // 2. Live AI Generate Paket 2 TP untuk Sejarah Indonesia (48) Kelas 12 Fase F
-        let count_before: (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM kurmer_tujuan_pembelajaran WHERE id_mapel = 48",
-        )
-        .fetch_one(&state.db)
-        .await
-        .unwrap();
-
+        // 2. AI Generate Paket 2 TP untuk Sejarah Indonesia (48) + uji normalisasi e-Rapor!
         let ok_ai = serde_json::json!({
             "id_mapel": 48,
             "level_kelas": "12",
@@ -3102,23 +3189,26 @@ async fn parity_kurmer_tp_ai_generator_and_batch_save() {
         )
         .await;
         if r_ai.status != 200 {
-            return Err(format!("AI TP generate live gagal: {} {}", r_ai.status, r_ai.body));
+            return Err(format!("AI TP generate gagal: {} {}", r_ai.status, r_ai.body));
         }
         let aj: Value = serde_json::from_str(&r_ai.body).unwrap();
         let drafts = aj["data"].as_array().ok_or("drafts AI TP bukan array")?;
         if drafts.len() != 2 {
             return Err(format!("Seharusnya 2 draf TP, dapat {}: {}", drafts.len(), r_ai.body));
         }
-        println!("LIVE GEMINI TP DRAFTS: {}", serde_json::to_string_pretty(&aj["data"]).unwrap());
+        let d0 = drafts[0]["deskripsi_tp"].as_str().unwrap_or("");
+        if d0.to_ascii_lowercase().starts_with("peserta didik") || d0.ends_with('.') {
+            return Err(format!("Normalisasi e-Rapor gagal pada deskripsi: {d0}"));
+        }
 
-        // Pastikan TIDAK langsung ditulis ke database sebelum disetujui guru!
+        // Pastikan TIDAK langsung ditulis ke database sebelum disetujui guru (aman dari race test paralel)!
         let count_after_ai: (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM kurmer_tujuan_pembelajaran WHERE id_mapel = 48",
+            "SELECT COUNT(*) FROM kurmer_tujuan_pembelajaran WHERE id_mapel = 48 AND kode_tp IN ('SEJ.MOCK.1', 'SEJ.MOCK.2')",
         )
         .fetch_one(&state.db)
         .await
         .unwrap();
-        if count_after_ai.0 != count_before.0 {
+        if count_after_ai.0 != 0 {
             return Err("AI TP generate menulis langsung ke DB tanpa persetujuan guru!".into());
         }
 

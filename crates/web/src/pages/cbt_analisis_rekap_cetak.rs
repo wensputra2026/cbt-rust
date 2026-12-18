@@ -224,8 +224,10 @@ pub fn CbtRekapPage() -> impl IntoView {
                                                                 viewed_jadwal.set(Some(jid));
                                                                 spawn_local(async move {
                                                                     let url = format!("/api/v1/cbt/rekap/{jid}");
-                                                                    if let Ok(res) = api_get::<Vec<RekapSiswaRow>>(&url).await {
-                                                                        rekap_siswa.set(res.data.unwrap_or_default());
+                                                                    match api_get::<Vec<RekapSiswaRow>>(&url).await {
+                                                                        Ok(res) if res.success => rekap_siswa.set(res.data.unwrap_or_default()),
+                                                                        Ok(res) => msg.set(Some((false, res.message))),
+                                                                        Err(e) => msg.set(Some((false, e))),
                                                                     }
                                                                 });
                                                             }>"Lihat"</button>
@@ -234,9 +236,18 @@ pub fn CbtRekapPage() -> impl IntoView {
                                                                 let csrf = ctx.csrf_token();
                                                                 spawn_local(async move {
                                                                     let url = format!("/api/v1/cbt/rekap/{jid}");
-                                                                    if let Ok(res) = api_delete::<()>(&url, csrf.as_deref()).await {
-                                                                        msg.set(Some((res.success, res.message)));
-                                                                        reload.update(|n| *n += 1);
+                                                                    match api_delete::<()>(&url, csrf.as_deref()).await {
+                                                                        Ok(res) => {
+                                                                            msg.set(Some((res.success, res.message)));
+                                                                            if res.success {
+                                                                                if viewed_jadwal.get_untracked() == Some(jid) {
+                                                                                    viewed_jadwal.set(None);
+                                                                                    rekap_siswa.set(vec![]);
+                                                                                }
+                                                                                reload.update(|n| *n += 1);
+                                                                            }
+                                                                        }
+                                                                        Err(e) => msg.set(Some((false, e))),
                                                                     }
                                                                 });
                                                             }>"Hapus"</button>

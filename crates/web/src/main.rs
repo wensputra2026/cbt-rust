@@ -39,23 +39,42 @@ use crate::pages::rapor_db_pages::{
 use crate::pages::settings_pages::{LogsPage, PengumumanPage, SekolahPage};
 use crate::pages::users::{UserAdminPage, UserGuruPage, UserSiswaPage};
 use crate::state::AppContext;
-use cbt_shared::auth::SessionBootstrap;
+use cbt_shared::auth::{SessionBootstrap, UserRole};
 use leptos::prelude::*;
 use leptos_router::components::{Redirect, Route, Router, Routes};
 use leptos_router::path;
 use wasm_bindgen_futures::spawn_local;
 
+const ONLY_ADMIN: &[UserRole] = &[UserRole::Admin];
+const ADMIN_OR_GURU: &[UserRole] = &[UserRole::Admin, UserRole::Guru];
+const ONLY_GURU: &[UserRole] = &[UserRole::Guru];
+const ONLY_SISWA: &[UserRole] = &[UserRole::Siswa];
+
 #[component]
-fn Protected(children: ChildrenFn) -> impl IntoView {
+fn Protected(
+    #[prop(optional)] roles: Option<&'static [UserRole]>,
+    #[prop(default = false)] wali_only: bool,
+    children: ChildrenFn,
+) -> impl IntoView {
     let ctx = expect_context::<AppContext>();
     let children = StoredValue::new(children);
     view! {
         {move || {
             if !ctx.auth_loaded.get() {
                 view! { <div class="content">"Memeriksa sesi login..."</div> }.into_any()
-            } else if ctx.session.get().is_some() {
-                let c = children.get_value();
-                view! { <AppShell>{c()}</AppShell> }.into_any()
+            } else if let Some(sess) = ctx.session.get() {
+                let role_ok = roles
+                    .map(|allowed| allowed.contains(&sess.user.role))
+                    .unwrap_or(true);
+                let wali_ok = !wali_only
+                    || sess.user.role == UserRole::Admin
+                    || sess.user.is_wali_kelas;
+                if role_ok && wali_ok {
+                    let c = children.get_value();
+                    view! { <AppShell>{c()}</AppShell> }.into_any()
+                } else {
+                    view! { <Redirect path="/dashboard" /> }.into_any()
+                }
             } else {
                 view! { <Redirect path="/login" /> }.into_any()
             }
@@ -89,77 +108,77 @@ fn App() -> impl IntoView {
                 <Route path=path!("/") view=|| view! { <Redirect path="/dashboard" /> } />
                 <Route path=path!("/dashboard") view=|| view! { <Protected><DashboardPage /></Protected> } />
 
-                // Master Data
-                <Route path=path!("/datatahun") view=|| view! { <Protected><MasterTahunPage /></Protected> } />
-                <Route path=path!("/datamapel") view=|| view! { <Protected><MasterMapelPage /></Protected> } />
-                <Route path=path!("/datajurusan") view=|| view! { <Protected><MasterJurusanPage /></Protected> } />
-                <Route path=path!("/datakelas") view=|| view! { <Protected><MasterKelasPage /></Protected> } />
-                <Route path=path!("/datasiswa") view=|| view! { <Protected><MasterSiswaPage /></Protected> } />
-                <Route path=path!("/dataekstra") view=|| view! { <Protected><MasterEkstraPage /></Protected> } />
-                <Route path=path!("/dataalumni") view=|| view! { <Protected><MasterAlumniPage /></Protected> } />
-                <Route path=path!("/dataalumni/edit") view=|| view! { <Protected><MasterAlumniPage /></Protected> } />
-                <Route path=path!("/dataguru") view=|| view! { <Protected><MasterGuruPage /></Protected> } />
-                <Route path=path!("/dataguru/editJabatan/:id_guru") view=|| view! { <Protected><MasterGuruEditJabatanPage /></Protected> } />
-                <Route path=path!("/dataguru/editjabatan/:id_guru") view=|| view! { <Protected><MasterGuruEditJabatanPage /></Protected> } />
+                // Master Data (Khusus Administrator)
+                <Route path=path!("/datatahun") view=|| view! { <Protected roles=ONLY_ADMIN><MasterTahunPage /></Protected> } />
+                <Route path=path!("/datamapel") view=|| view! { <Protected roles=ONLY_ADMIN><MasterMapelPage /></Protected> } />
+                <Route path=path!("/datajurusan") view=|| view! { <Protected roles=ONLY_ADMIN><MasterJurusanPage /></Protected> } />
+                <Route path=path!("/datakelas") view=|| view! { <Protected roles=ONLY_ADMIN><MasterKelasPage /></Protected> } />
+                <Route path=path!("/datasiswa") view=|| view! { <Protected roles=ONLY_ADMIN><MasterSiswaPage /></Protected> } />
+                <Route path=path!("/dataekstra") view=|| view! { <Protected roles=ONLY_ADMIN><MasterEkstraPage /></Protected> } />
+                <Route path=path!("/dataalumni") view=|| view! { <Protected roles=ONLY_ADMIN><MasterAlumniPage /></Protected> } />
+                <Route path=path!("/dataalumni/edit") view=|| view! { <Protected roles=ONLY_ADMIN><MasterAlumniPage /></Protected> } />
+                <Route path=path!("/dataguru") view=|| view! { <Protected roles=ONLY_ADMIN><MasterGuruPage /></Protected> } />
+                <Route path=path!("/dataguru/editJabatan/:id_guru") view=|| view! { <Protected roles=ONLY_ADMIN><MasterGuruEditJabatanPage /></Protected> } />
+                <Route path=path!("/dataguru/editjabatan/:id_guru") view=|| view! { <Protected roles=ONLY_ADMIN><MasterGuruEditJabatanPage /></Protected> } />
 
-                // User Management
-                <Route path=path!("/useradmin") view=|| view! { <Protected><UserAdminPage /></Protected> } />
-                <Route path=path!("/userguru") view=|| view! { <Protected><UserGuruPage /></Protected> } />
-                <Route path=path!("/usersiswa") view=|| view! { <Protected><UserSiswaPage /></Protected> } />
+                // User Management (Khusus Administrator)
+                <Route path=path!("/useradmin") view=|| view! { <Protected roles=ONLY_ADMIN><UserAdminPage /></Protected> } />
+                <Route path=path!("/userguru") view=|| view! { <Protected roles=ONLY_ADMIN><UserGuruPage /></Protected> } />
+                <Route path=path!("/usersiswa") view=|| view! { <Protected roles=ONLY_ADMIN><UserSiswaPage /></Protected> } />
 
                 // Pengaturan Sekolah, Pengumuman, Log Aktivitas
                 <Route path=path!("/pengumuman") view=|| view! { <Protected><PengumumanPage /></Protected> } />
-                <Route path=path!("/datalogs") view=|| view! { <Protected><LogsPage /></Protected> } />
-                <Route path=path!("/sekolah") view=|| view! { <Protected><SekolahPage /></Protected> } />
+                <Route path=path!("/datalogs") view=|| view! { <Protected roles=ADMIN_OR_GURU><LogsPage /></Protected> } />
+                <Route path=path!("/sekolah") view=|| view! { <Protected roles=ONLY_ADMIN><SekolahPage /></Protected> } />
 
-                // CBT Setup, Bank Soal, Jadwal, Engine, Monitoring, Nilai, Analisis, Rekap, Cetak
-                <Route path=path!("/cbtjenis") view=|| view! { <Protected><CbtJenisPage /></Protected> } />
-                <Route path=path!("/cbtsesi") view=|| view! { <Protected><CbtSesiPage /></Protected> } />
-                <Route path=path!("/cbtruang") view=|| view! { <Protected><CbtRuangPage /></Protected> } />
-                <Route path=path!("/cbtnomorpeserta") view=|| view! { <Protected><CbtNomorPesertaPage /></Protected> } />
-                <Route path=path!("/cbtsesisiswa") view=|| view! { <Protected><CbtSesiSiswaPage /></Protected> } />
-                <Route path=path!("/cbtalokasi") view=|| view! { <Protected><CbtAlokasiPage /></Protected> } />
-                <Route path=path!("/cbtpengawas") view=|| view! { <Protected><CbtPengawasPage /></Protected> } />
-                <Route path=path!("/cbttoken") view=|| view! { <Protected><CbtTokenPage /></Protected> } />
-                <Route path=path!("/cbtbanksoal") view=|| view! { <Protected><CbtBankSoalPage /></Protected> } />
-                <Route path=path!("/cbtbanksoal/detail/:id_bank") view=|| view! { <Protected><CbtBankDetailPage /></Protected> } />
-                <Route path=path!("/cbtbanksoal/buatsoal/:id_bank") view=|| view! { <Protected><CbtBuatSoalPage /></Protected> } />
-                <Route path=path!("/cbtjadwal") view=|| view! { <Protected><CbtJadwalPage /></Protected> } />
-                <Route path=path!("/cbtcetak") view=|| view! { <Protected><CbtCetakPage /></Protected> } />
-                <Route path=path!("/cbtactivate") view=|| view! { <Protected><CbtActivatePage /></Protected> } />
-                <Route path=path!("/cbtstatus") view=|| view! { <Protected><CbtStatusPage /></Protected> } />
-                <Route path=path!("/cbtstatus/monitoring") view=|| view! { <Protected><CbtAntiCheatPage /></Protected> } />
-                <Route path=path!("/cbtnilai") view=|| view! { <Protected><CbtNilaiPage /></Protected> } />
-                <Route path=path!("/cbtanalisis") view=|| view! { <Protected><CbtAnalisisPage /></Protected> } />
-                <Route path=path!("/cbtrekap") view=|| view! { <Protected><CbtRekapPage /></Protected> } />
-                <Route path=path!("/kurmertp") view=|| view! { <Protected><KurmerTpPage /></Protected> } />
-                <Route path=path!("/cbtrekaptp") view=|| view! { <Protected><CbtRekapTpPage /></Protected> } />
+                // CBT Setup (Khusus Admin), Bank Soal & Evaluasi (Admin & Guru)
+                <Route path=path!("/cbtjenis") view=|| view! { <Protected roles=ONLY_ADMIN><CbtJenisPage /></Protected> } />
+                <Route path=path!("/cbtsesi") view=|| view! { <Protected roles=ONLY_ADMIN><CbtSesiPage /></Protected> } />
+                <Route path=path!("/cbtruang") view=|| view! { <Protected roles=ONLY_ADMIN><CbtRuangPage /></Protected> } />
+                <Route path=path!("/cbtnomorpeserta") view=|| view! { <Protected roles=ONLY_ADMIN><CbtNomorPesertaPage /></Protected> } />
+                <Route path=path!("/cbtsesisiswa") view=|| view! { <Protected roles=ONLY_ADMIN><CbtSesiSiswaPage /></Protected> } />
+                <Route path=path!("/cbtalokasi") view=|| view! { <Protected roles=ONLY_ADMIN><CbtAlokasiPage /></Protected> } />
+                <Route path=path!("/cbtpengawas") view=|| view! { <Protected roles=ONLY_ADMIN><CbtPengawasPage /></Protected> } />
+                <Route path=path!("/cbttoken") view=|| view! { <Protected roles=ONLY_ADMIN><CbtTokenPage /></Protected> } />
+                <Route path=path!("/cbtbanksoal") view=|| view! { <Protected roles=ADMIN_OR_GURU><CbtBankSoalPage /></Protected> } />
+                <Route path=path!("/cbtbanksoal/detail/:id_bank") view=|| view! { <Protected roles=ADMIN_OR_GURU><CbtBankDetailPage /></Protected> } />
+                <Route path=path!("/cbtbanksoal/buatsoal/:id_bank") view=|| view! { <Protected roles=ADMIN_OR_GURU><CbtBuatSoalPage /></Protected> } />
+                <Route path=path!("/cbtjadwal") view=|| view! { <Protected roles=ADMIN_OR_GURU><CbtJadwalPage /></Protected> } />
+                <Route path=path!("/cbtcetak") view=|| view! { <Protected roles=ONLY_ADMIN><CbtCetakPage /></Protected> } />
+                <Route path=path!("/cbtactivate") view=|| view! { <Protected roles=ONLY_ADMIN><CbtActivatePage /></Protected> } />
+                <Route path=path!("/cbtstatus") view=|| view! { <Protected roles=ADMIN_OR_GURU><CbtStatusPage /></Protected> } />
+                <Route path=path!("/cbtstatus/monitoring") view=|| view! { <Protected roles=ONLY_ADMIN><CbtAntiCheatPage /></Protected> } />
+                <Route path=path!("/cbtnilai") view=|| view! { <Protected roles=ADMIN_OR_GURU><CbtNilaiPage /></Protected> } />
+                <Route path=path!("/cbtanalisis") view=|| view! { <Protected roles=ADMIN_OR_GURU><CbtAnalisisPage /></Protected> } />
+                <Route path=path!("/cbtrekap") view=|| view! { <Protected roles=ADMIN_OR_GURU><CbtRekapPage /></Protected> } />
+                <Route path=path!("/kurmertp") view=|| view! { <Protected roles=ADMIN_OR_GURU><KurmerTpPage /></Protected> } />
+                <Route path=path!("/cbtrekaptp") view=|| view! { <Protected roles=ADMIN_OR_GURU><CbtRekapTpPage /></Protected> } />
 
                 // Profil, Wali Kelas, Ujian Siswa
-                <Route path=path!("/guru") view=|| view! { <Protected><GuruProfilePage /></Protected> } />
-                <Route path=path!("/walisiswa") view=|| view! { <Protected><WaliSiswaPage /></Protected> } />
-                <Route path=path!("/walistruktur") view=|| view! { <Protected><WaliStrukturPage /></Protected> } />
-                <Route path=path!("/walicatatan") view=|| view! { <Protected><WaliCatatanPage /></Protected> } />
-                <Route path=path!("/siswa") view=|| view! { <Protected><SiswaProfilePage /></Protected> } />
-                <Route path=path!("/cbtsiswa/ujian/:id_jadwal") view=|| view! { <Protected><ExamSiswaPage /></Protected> } />
-                <Route path=path!("/cbtsiswa/nilai") view=|| view! { <Protected><StudentNilaiPage /></Protected> } />
+                <Route path=path!("/guru") view=|| view! { <Protected roles=ONLY_GURU><GuruProfilePage /></Protected> } />
+                <Route path=path!("/walisiswa") view=|| view! { <Protected roles=ADMIN_OR_GURU wali_only=true><WaliSiswaPage /></Protected> } />
+                <Route path=path!("/walistruktur") view=|| view! { <Protected roles=ADMIN_OR_GURU wali_only=true><WaliStrukturPage /></Protected> } />
+                <Route path=path!("/walicatatan") view=|| view! { <Protected roles=ADMIN_OR_GURU wali_only=true><WaliCatatanPage /></Protected> } />
+                <Route path=path!("/siswa") view=|| view! { <Protected roles=ONLY_SISWA><SiswaProfilePage /></Protected> } />
+                <Route path=path!("/cbtsiswa/ujian/:id_jadwal") view=|| view! { <Protected roles=ONLY_SISWA><ExamSiswaPage /></Protected> } />
+                <Route path=path!("/cbtsiswa/nilai") view=|| view! { <Protected roles=ONLY_SISWA><StudentNilaiPage /></Protected> } />
 
-                // E-Learning, Rapor, Buku Induk, Database Tools
-                <Route path=path!("/elearning/jadwal") view=|| view! { <Protected><ElearningJadwalPage /></Protected> } />
-                <Route path=path!("/elearning/materi") view=|| view! { <Protected><ElearningMateriTugasPage jenis=1 /></Protected> } />
-                <Route path=path!("/elearning/tugas") view=|| view! { <Protected><ElearningMateriTugasPage jenis=2 /></Protected> } />
-                <Route path=path!("/elearning/perpustakaan") view=|| view! { <Protected><ElearningPerpusPage /></Protected> } />
-                <Route path=path!("/elearning/status") view=|| view! { <Protected><ElearningStatusPage /></Protected> } />
-                <Route path=path!("/elearning/harian") view=|| view! { <Protected><ElearningRekapPage title="Kehadiran Harian E-Learning" /></Protected> } />
-                <Route path=path!("/elearning/bulanan") view=|| view! { <Protected><ElearningRekapPage title="Kehadiran Bulanan E-Learning" /></Protected> } />
-                <Route path=path!("/elearning/nilaisemester") view=|| view! { <Protected><ElearningRekapPage title="Rekap Nilai Semester E-Learning" /></Protected> } />
-                <Route path=path!("/rapor") view=|| view! { <Protected><RaporSettingPage /></Protected> } />
-                <Route path=path!("/bukurapor") view=|| view! { <Protected><BukuRaporPage /></Protected> } />
-                <Route path=path!("/bukuinduk") view=|| view! { <Protected><BukuIndukPage /></Protected> } />
-                <Route path=path!("/dbmanager") view=|| view! { <Protected><DbManagerPage /></Protected> } />
-                <Route path=path!("/dbclear") view=|| view! { <Protected><DbClearPage /></Protected> } />
-                <Route path=path!("/dbconvert") view=|| view! { <Protected><DbConvertPage /></Protected> } />
-                <Route path=path!("/dbsync") view=|| view! { <Protected><DbSyncPage /></Protected> } />
+                // E-Learning, Rapor, Buku Induk, Database Tools (Khusus Administrator)
+                <Route path=path!("/elearning/jadwal") view=|| view! { <Protected roles=ONLY_ADMIN><ElearningJadwalPage /></Protected> } />
+                <Route path=path!("/elearning/materi") view=|| view! { <Protected roles=ONLY_ADMIN><ElearningMateriTugasPage jenis=1 /></Protected> } />
+                <Route path=path!("/elearning/tugas") view=|| view! { <Protected roles=ONLY_ADMIN><ElearningMateriTugasPage jenis=2 /></Protected> } />
+                <Route path=path!("/elearning/perpustakaan") view=|| view! { <Protected roles=ONLY_ADMIN><ElearningPerpusPage /></Protected> } />
+                <Route path=path!("/elearning/status") view=|| view! { <Protected roles=ONLY_ADMIN><ElearningStatusPage /></Protected> } />
+                <Route path=path!("/elearning/harian") view=|| view! { <Protected roles=ONLY_ADMIN><ElearningRekapPage title="Kehadiran Harian E-Learning" /></Protected> } />
+                <Route path=path!("/elearning/bulanan") view=|| view! { <Protected roles=ONLY_ADMIN><ElearningRekapPage title="Kehadiran Bulanan E-Learning" /></Protected> } />
+                <Route path=path!("/elearning/nilaisemester") view=|| view! { <Protected roles=ONLY_ADMIN><ElearningRekapPage title="Rekap Nilai Semester E-Learning" /></Protected> } />
+                <Route path=path!("/rapor") view=|| view! { <Protected roles=ONLY_ADMIN><RaporSettingPage /></Protected> } />
+                <Route path=path!("/bukurapor") view=|| view! { <Protected roles=ONLY_ADMIN><BukuRaporPage /></Protected> } />
+                <Route path=path!("/bukuinduk") view=|| view! { <Protected roles=ONLY_ADMIN><BukuIndukPage /></Protected> } />
+                <Route path=path!("/dbmanager") view=|| view! { <Protected roles=ONLY_ADMIN><DbManagerPage /></Protected> } />
+                <Route path=path!("/dbclear") view=|| view! { <Protected roles=ONLY_ADMIN><DbClearPage /></Protected> } />
+                <Route path=path!("/dbconvert") view=|| view! { <Protected roles=ONLY_ADMIN><DbConvertPage /></Protected> } />
+                <Route path=path!("/dbsync") view=|| view! { <Protected roles=ONLY_ADMIN><DbSyncPage /></Protected> } />
             </Routes>
         </Router>
     }

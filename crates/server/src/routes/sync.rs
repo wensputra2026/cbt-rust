@@ -40,6 +40,10 @@ pub async fn get_sync_export(
             if let Some(sess) = load_session(&state, &sid).await {
                 if sess.role == UserRole::Admin {
                     authorized = true;
+                } else {
+                    return Err(AppError::Forbidden(
+                        "Ekspor snapshot sinkronisasi hanya untuk Administrator.".into(),
+                    ));
                 }
             }
         }

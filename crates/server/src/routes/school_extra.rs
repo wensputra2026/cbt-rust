@@ -11,6 +11,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use cbt_shared::api::ApiResponse;
+use cbt_shared::auth::UserRole;
 use cbt_shared::school_extra::{
     Base64ConvertResult, BukuIndukRow, DbManagerPayload, ElearningJadwalPayload, ElearningRekapRow,
     GuruProfileDto, LibraryItem, LogMateriRow, MateriPayload, RaporAdminSettingDto, RaporPayload,
@@ -29,6 +30,11 @@ pub async fn get_guru_profile(
     State(state): State<Arc<AppState>>,
     RequireAdminOrGuru(sess): RequireAdminOrGuru,
 ) -> AppResult<Json<ApiResponse<GuruProfileDto>>> {
+    if sess.role != UserRole::Guru {
+        return Err(AppError::Forbidden(
+            "Halaman profil guru hanya untuk akun Guru.".into(),
+        ));
+    }
     let dto =
         school_extra_repo::get_guru_self_profile(&state.db, sess.user_id, &sess.username).await?;
     Ok(Json(ApiResponse::ok(dto, "OK")))
@@ -39,6 +45,11 @@ pub async fn post_guru_profile(
     RequireAdminOrGuru(sess): RequireAdminOrGuru,
     Json(req): Json<SaveGuruProfileRequest>,
 ) -> AppResult<Json<ApiResponse<()>>> {
+    if sess.role != UserRole::Guru {
+        return Err(AppError::Forbidden(
+            "Halaman profil guru hanya untuk akun Guru.".into(),
+        ));
+    }
     school_extra_repo::save_guru_self_profile(&state.db, sess.user_id, &sess.username, &req)
         .await?;
     Ok(Json(ApiResponse::<()>::ok_empty("Profil guru diperbarui.")))
@@ -50,6 +61,11 @@ pub async fn post_guru_self_foto(
     RequireAdminOrGuru(sess): RequireAdminOrGuru,
     multipart: Multipart,
 ) -> AppResult<Json<ApiResponse<String>>> {
+    if sess.role != UserRole::Guru {
+        return Err(AppError::Forbidden(
+            "Unggah foto profil guru hanya untuk akun Guru.".into(),
+        ));
+    }
     let (bytes, ext, _) = extract_image_upload(multipart).await?;
     let uploads_root = PathBuf::from(&state.config.rust_uploads_dir);
     let rel_path = save_uploaded_image(
@@ -145,7 +161,7 @@ pub async fn delete_wali_catatan(
 pub async fn get_elearning_jadwal(
     State(state): State<Arc<AppState>>,
     Query(q): Query<KelasOptQuery>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<ElearningJadwalPayload>>> {
     let data = school_extra_repo::get_elearning_jadwal(&state.db, q.id_kelas).await?;
     Ok(Json(ApiResponse::ok(data, "OK")))
@@ -224,7 +240,7 @@ pub async fn delete_materi_tugas(
 
 pub async fn get_libraries(
     State(state): State<Arc<AppState>>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<Vec<LibraryItem>>>> {
     let list = school_extra_repo::list_libraries(&state.db).await?;
     Ok(Json(ApiResponse::ok(list, "OK")))
@@ -232,7 +248,7 @@ pub async fn get_libraries(
 
 pub async fn post_library(
     State(state): State<Arc<AppState>>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
     Json(req): Json<SaveLibraryRequest>,
 ) -> AppResult<Json<ApiResponse<i32>>> {
     let id = school_extra_repo::save_library(&state.db, &req).await?;
@@ -242,7 +258,7 @@ pub async fn post_library(
 pub async fn delete_library(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i32>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<()>>> {
     school_extra_repo::delete_library(&state.db, id).await?;
     Ok(Json(ApiResponse::<()>::ok_empty("Pustaka dihapus.")))
@@ -250,7 +266,7 @@ pub async fn delete_library(
 
 pub async fn get_elearning_logs(
     State(state): State<Arc<AppState>>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<Vec<LogMateriRow>>>> {
     let list = school_extra_repo::list_elearning_logs(&state.db).await?;
     Ok(Json(ApiResponse::ok(list, "OK")))
@@ -275,7 +291,7 @@ pub async fn post_elearning_nilai(
 pub async fn get_elearning_rekap(
     State(state): State<Arc<AppState>>,
     Query(q): Query<KelasOptQuery>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<Vec<ElearningRekapRow>>>> {
     let list = school_extra_repo::get_elearning_rekap_siswa(&state.db, q.id_kelas).await?;
     Ok(Json(ApiResponse::ok(list, "OK")))
@@ -292,7 +308,7 @@ pub struct RaporQuery {
 pub async fn get_rapor(
     State(state): State<Arc<AppState>>,
     Query(q): Query<RaporQuery>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<RaporPayload>>> {
     let data = school_extra_repo::get_rapor_payload(&state.db, q.id_kelas, q.id_mapel).await?;
     Ok(Json(ApiResponse::ok(data, "OK")))
@@ -335,7 +351,7 @@ pub async fn post_rapor_nilai(
 pub async fn get_rapor_export_xlsx(
     State(state): State<Arc<AppState>>,
     Query(q): Query<RaporQuery>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Response> {
     let data = school_extra_repo::get_rapor_payload(&state.db, q.id_kelas, q.id_mapel).await?;
     let bytes = build_rapor_legger_xlsx(&data.nilai_list).map_err(AppError::Internal)?;

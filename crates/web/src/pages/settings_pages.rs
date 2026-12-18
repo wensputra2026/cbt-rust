@@ -545,6 +545,7 @@ pub fn PengumumanPage() -> impl IntoView {
 
 #[component]
 pub fn LogsPage() -> impl IntoView {
+    let ctx = expect_context::<AppContext>();
     let rows = RwSignal::new(Vec::<ActivityLogDetailRow>::new());
     let total = RwSignal::new(0u64);
     let page = RwSignal::new(1u32);
@@ -587,21 +588,23 @@ pub fn LogsPage() -> impl IntoView {
                         prop:value=move || search.get()
                         on:input=move |ev| { search.set(event_target_value(&ev)); page.set(1); }
                     />
-                    <SearchSelect
-                        style="max-width:190px;"
-                        options=Signal::derive(|| vec![
-                            SelectOption::new("0", "Semua Grup"),
-                            SelectOption::new("1", "Admin"),
-                            SelectOption::new("2", "Guru"),
-                            SelectOption::new("3", "Siswa"),
-                        ])
-                        value=Signal::derive(move || group_id.get().to_string())
-                        on_change=Callback::new(move |v: String| {
-                            group_id.set(v.parse().unwrap_or(0));
-                            page.set(1);
-                        })
-                        placeholder="Semua Grup"
-                    />
+                    {move || (ctx.session.get().map(|s| s.user.role) == Some(cbt_shared::auth::UserRole::Admin)).then(|| view! {
+                        <SearchSelect
+                            style="max-width:190px;"
+                            options=Signal::derive(|| vec![
+                                SelectOption::new("0", "Semua Grup"),
+                                SelectOption::new("1", "Admin"),
+                                SelectOption::new("2", "Guru"),
+                                SelectOption::new("3", "Siswa"),
+                            ])
+                            value=Signal::derive(move || group_id.get().to_string())
+                            on_change=Callback::new(move |v: String| {
+                                group_id.set(v.parse().unwrap_or(0));
+                                page.set(1);
+                            })
+                            placeholder="Semua Grup"
+                        />
+                    })}
                 </div>
 
                 <div class="table-wrap">

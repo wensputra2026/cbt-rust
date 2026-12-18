@@ -500,21 +500,31 @@ pub fn MasterAlumniPage() -> impl IntoView {
         bio_detail.set(None);
         spawn_local(async move {
             let url = format!("/api/v1/master/siswa/{sid}");
-            if let Ok(res) = api_get::<SiswaDetail>(&url).await {
-                if let Some(d) = res.data {
-                    b_nis.set(d.nis.clone());
-                    b_nisn.set(d.nisn.clone());
-                    b_nama.set(d.nama.clone());
-                    b_jk.set(d.jenis_kelamin.clone().unwrap_or_else(|| "L".into()));
-                    b_agama.set(d.agama.clone().unwrap_or_default());
-                    b_tmp_lhr.set(d.tempat_lahir.clone().unwrap_or_default());
-                    b_tgl_lhr.set(d.tanggal_lahir.clone().unwrap_or_default());
-                    b_hp.set(d.hp.clone().unwrap_or_default());
-                    b_alamat.set(d.alamat.clone().unwrap_or_default());
-                    b_ayah.set(d.nama_ayah.clone().unwrap_or_default());
-                    b_ibu.set(d.nama_ibu.clone().unwrap_or_default());
-                    b_wali.set(d.nama_wali.clone().unwrap_or_default());
-                    bio_detail.set(Some(d));
+            match api_get::<SiswaDetail>(&url).await {
+                Ok(res) if res.success => {
+                    if let Some(d) = res.data {
+                        b_nis.set(d.nis.clone());
+                        b_nisn.set(d.nisn.clone());
+                        b_nama.set(d.nama.clone());
+                        b_jk.set(d.jenis_kelamin.clone().unwrap_or_else(|| "L".into()));
+                        b_agama.set(d.agama.clone().unwrap_or_default());
+                        b_tmp_lhr.set(d.tempat_lahir.clone().unwrap_or_default());
+                        b_tgl_lhr.set(d.tanggal_lahir.clone().unwrap_or_default());
+                        b_hp.set(d.hp.clone().unwrap_or_default());
+                        b_alamat.set(d.alamat.clone().unwrap_or_default());
+                        b_ayah.set(d.nama_ayah.clone().unwrap_or_default());
+                        b_ibu.set(d.nama_ibu.clone().unwrap_or_default());
+                        b_wali.set(d.nama_wali.clone().unwrap_or_default());
+                        bio_detail.set(Some(d));
+                    }
+                    bio_loaded.set(true);
+                }
+                Ok(res) => {
+                    msg.set(Some((false, res.message)));
+                    bio_loaded.set(true);
+                }
+                Err(e) => {
+                    msg.set(Some((false, e)));
                     bio_loaded.set(true);
                 }
             }

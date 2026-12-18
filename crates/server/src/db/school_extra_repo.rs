@@ -1093,10 +1093,9 @@ pub async fn save_rapor_nilai(
                 "Akun guru tidak terhubung ke profil master_guru.".into(),
             ));
         };
-        // Cek apakah guru adalah Wali Kelas atau pengampu mapel/kelas tersebut di periode aktif
+        // Cek apakah guru adalah Wali Kelas atau pengampu mapel tersebut di periode aktif (parser terstruktur)
         let jg = sqlx::query(
-            "SELECT COALESCE(id_kelas, 0) AS id_kelas, COALESCE(id_jabatan, 0) AS id_jabatan,
-                    COALESCE(mapel_kelas, '') AS mapel_kelas
+            "SELECT COALESCE(id_kelas, 0) AS id_kelas, COALESCE(id_jabatan, 0) AS id_jabatan
              FROM jabatan_guru
              WHERE id_guru = ? AND id_tp = ? AND id_smt = ? LIMIT 1",
         )
@@ -1105,16 +1104,19 @@ pub async fn save_rapor_nilai(
         .bind(period.id_smt)
         .fetch_optional(pool)
         .await?;
-        let allowed = if let Some(r) = jg {
-            let is_wali_of_class =
-                get_i32(&r, "id_jabatan") == 4 && get_i32(&r, "id_kelas") == req.id_kelas;
-            let raw_mk = get_str(&r, "mapel_kelas");
-            let teaches_mapel = raw_mk.contains(&format!("\"{}\"", req.id_mapel))
-                || raw_mk.contains(&format!(":{}", req.id_mapel));
-            is_wali_of_class || teaches_mapel
-        } else {
-            false
-        };
+        let is_wali_of_class = jg
+            .as_ref()
+            .map(|r| get_i32(r, "id_jabatan") == 4 && get_i32(r, "id_kelas") == req.id_kelas)
+            .unwrap_or(false);
+        let assigned_mapels = crate::db::kurmer_repo::resolve_guru_assigned_mapel_ids(
+            pool,
+            gid,
+            period.id_tp,
+            period.id_smt,
+        )
+        .await?;
+        let teaches_mapel = assigned_mapels.contains(&req.id_mapel);
+        let allowed = is_wali_of_class || teaches_mapel;
         if !allowed {
             return Err(AppError::Forbidden(
                 "Anda tidak memiliki hak mengubah nilai rapor untuk kelas/mapel ini.".into(),

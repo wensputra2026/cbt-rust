@@ -104,6 +104,9 @@ fn NavGroup(
 }
 
 fn route_to_group(role: UserRole, path: &str) -> Option<&'static str> {
+    if role == UserRole::Siswa {
+        return None;
+    }
     if role == UserRole::Guru {
         const GURU_GROUPS: &[(&str, &[&str])] = &[
             (
@@ -219,7 +222,7 @@ pub fn AppShell(children: ChildrenFn) -> impl IntoView {
         let p = location.pathname.get();
         let role = ctx
             .session
-            .get_untracked()
+            .get()
             .map(|s| s.user.role)
             .unwrap_or(UserRole::Admin);
         open_group.set(route_to_group(role, &p));

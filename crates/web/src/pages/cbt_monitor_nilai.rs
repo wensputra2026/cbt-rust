@@ -736,6 +736,9 @@ pub fn CbtNilaiPage() -> impl IntoView {
                                         }>"×"</button>
                                     </div>
                                     <div class="modal-body" style="display:grid; gap:0.85rem;">
+                                        {move || msg.get().and_then(|(ok, m)| (!ok).then(|| view! {
+                                            <div class="alert alert-error" style="margin:0; font-size:0.82rem;">{m}</div>
+                                        }))}
                                         <div style="font-size:0.82rem; margin-bottom:0.65rem; background:#f8fafc; padding:0.6rem; border-radius:6px;">
                                             <div><strong>"Jawaban Siswa: "</strong>{it.jawaban_siswa_text.clone()}</div>
                                             {it.ai_feedback.clone().map(|fb| view! { <div style="margin-top:4px; color:#1d4ed8;"><strong>"Catatan AI: "</strong>{fb}</div> })}

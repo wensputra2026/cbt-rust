@@ -1,4 +1,4 @@
-use crate::auth::middleware::{extract_client_ip, extract_user_agent, RequireAdmin, RequireAdminOrGuru};
+use crate::auth::middleware::{extract_client_ip, extract_user_agent, RequireAdmin};
 use crate::db::{auth_repo, guru_repo, kelas_repo, master_repo, siswa_repo};
 use crate::docx_parser::{parse_guru_docx, parse_jurusan_docx, parse_mapel_docx};
 use crate::error::{AppError, AppResult};
@@ -676,7 +676,7 @@ pub struct PeriodQuery {
 
 pub async fn get_kelas(
     State(state): State<Arc<AppState>>,
-    RequireAdminOrGuru(_sess): RequireAdminOrGuru,
+    RequireAdmin(_sess): RequireAdmin,
 ) -> AppResult<Json<ApiResponse<DataKelasPayload>>> {
     let payload = kelas_repo::get_datakelas_payload(&state.db).await?;
     Ok(Json(ApiResponse::ok(payload, "OK")))

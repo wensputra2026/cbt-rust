@@ -237,14 +237,19 @@ pub fn ElearningMateriTugasPage(jenis: i32) -> impl IntoView {
                                 status: 1,
                             };
                             spawn_local(async move {
-                                if let Ok(res) = api_post::<_, i32>("/api/v1/elearning/materi", &req, csrf.as_deref()).await {
-                                    msg.set(Some((res.success, res.message)));
-                                    edit_id.set(None);
-                                    kode.set(String::new());
-                                    judul.set(String::new());
-                                    isi.set(String::new());
-                                    link.set(String::new());
-                                    reload.update(|n| *n += 1);
+                                match api_post::<_, i32>("/api/v1/elearning/materi", &req, csrf.as_deref()).await {
+                                    Ok(res) => {
+                                        msg.set(Some((res.success, res.message)));
+                                        if res.success {
+                                            edit_id.set(None);
+                                            kode.set(String::new());
+                                            judul.set(String::new());
+                                            isi.set(String::new());
+                                            link.set(String::new());
+                                            reload.update(|n| *n += 1);
+                                        }
+                                    }
+                                    Err(e) => msg.set(Some((false, e))),
                                 }
                             });
                         }
@@ -364,12 +369,17 @@ pub fn ElearningPerpusPage() -> impl IntoView {
                             description: desc.get(),
                         };
                         spawn_local(async move {
-                            if let Ok(res) = api_post::<_, i32>("/api/v1/elearning/perpustakaan", &req, csrf.as_deref()).await {
-                                msg.set(Some((res.success, res.message)));
-                                title.set(String::new());
-                                url.set(String::new());
-                                desc.set(String::new());
-                                reload.update(|n| *n += 1);
+                            match api_post::<_, i32>("/api/v1/elearning/perpustakaan", &req, csrf.as_deref()).await {
+                                Ok(res) => {
+                                    msg.set(Some((res.success, res.message)));
+                                    if res.success {
+                                        title.set(String::new());
+                                        url.set(String::new());
+                                        desc.set(String::new());
+                                        reload.update(|n| *n += 1);
+                                    }
+                                }
+                                Err(e) => msg.set(Some((false, e))),
                             }
                         });
                     }

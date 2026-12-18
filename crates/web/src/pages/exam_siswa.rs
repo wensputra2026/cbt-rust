@@ -2,10 +2,11 @@ use crate::api::{api_get, api_post};
 use crate::state::AppContext;
 use cbt_shared::cbt::{
     ExamConfirmInfo, ExamSessionState, FinishExamRequest, FinishExamResponse,
-    QuestionSlotSummary, SaveJawabanRequest,
+    LogPelanggaranRequest, LogPelanggaranResponse, QuestionSlotSummary, SaveJawabanRequest,
     SaveJawabanResponse, StartExamRequest, StudentNilaiRow,
 };
 use leptos::prelude::*;
+use leptos_router::components::A;
 use leptos_router::hooks::use_params_map;
 use wasm_bindgen_futures::spawn_local;
 
@@ -34,11 +35,16 @@ pub fn ExamSiswaPage() -> impl IntoView {
     let save_pending = RwSignal::new(false);
     let offline_retry_req = RwSignal::new(Option::<SaveJawabanRequest>::None);
     let confirm_finish_modal = RwSignal::new(false);
+    let loading_confirm = RwSignal::new(true);
+    let auto_finishing = RwSignal::new(false);
+    let pelanggaran_count = RwSignal::new(0i32);
+    let last_pelanggaran_ms = RwSignal::new(0.0f64);
 
     // Local countdown tick updated every 1 second from server-authoritative remaining_seconds
     let remaining_sec = RwSignal::new(0i64);
     let min_finish_sec = RwSignal::new(0i64);
     let text_draft = RwSignal::new(String::new());
+    let text_saved_snapshot = RwSignal::new(String::new());
     let kompleks_draft = RwSignal::new(Vec::<String>::new());
     let jodohkan_draft = RwSignal::new(Vec::<Vec<bool>>::new());
 
@@ -46,8 +52,10 @@ pub fn ExamSiswaPage() -> impl IntoView {
     Effect::new(move |_| {
         let jid = id_jadwal();
         if jid <= 0 {
+            loading_confirm.set(false);
             return;
         }
+        loading_confirm.set(true);
         spawn_local(async move {
             let url = format!("/api/v1/exam/confirm/{jid}");
             match api_get::<ExamConfirmInfo>(&url).await {
@@ -55,23 +63,112 @@ pub fn ExamSiswaPage() -> impl IntoView {
                 Ok(res) => msg.set(Some((false, res.message))),
                 Err(e) => msg.set(Some((false, e))),
             }
+            loading_confirm.set(false);
         });
     });
 
-    // Server-authoritative local 1s timer tick when in active exam (dibersihkan saat unmount!)
+    // Pelaporan sinyal Anti-Cheat (visibilitychange & window blur) dengan debounce 3 detik.
+    // Hanya mencatat & memberi peringatan tenang — TIDAK pernah otomatis menggugurkan peserta!
+    let report_anti_cheat = move |detail: &'static str| {
+        let Some(st) = session_state.get_untracked() else {
+            return;
+        };
+        if finish_result.get_untracked().is_some() || !(st.anti_cheat_active && st.pelanggaran_enabled) {
+            return;
+        }
+        let now_ms = web_sys::js_sys::Date::now();
+        if now_ms - last_pelanggaran_ms.get_untracked() < 3000.0 {
+            return;
+        }
+        last_pelanggaran_ms.set(now_ms);
+        let csrf = ctx.csrf_token();
+        let req = LogPelanggaranRequest {
+            id_jadwal: st.id_jadwal,
+            kind: "ringan".to_string(),
+            detail: detail.to_string(),
+        };
+        spawn_local(async move {
+            if let Ok(res) = api_post::<_, LogPelanggaranResponse>(
+                "/api/v1/exam/pelanggaran",
+                &req,
+                csrf.as_deref(),
+            )
+            .await
+            {
+                if let Some(d) = res.data {
+                    pelanggaran_count.set(d.total);
+                    msg.set(Some((
+                        false,
+                        format!(
+                            "Peringatan Anti-Cheat: aktivitas perpindahan tab/jendela tercatat ({} kali). Tetap fokus pada layar ujian.",
+                            d.total
+                        ),
+                    )));
+                }
+            }
+        });
+    };
+
+    let vis_handle = window_event_listener(leptos::ev::visibilitychange, move |_| {
+        if document().hidden() {
+            report_anti_cheat("Berpindah tab atau meminimalkan jendela browser");
+        }
+    });
+    let blur_handle = window_event_listener(leptos::ev::blur, move |_| {
+        report_anti_cheat("Jendela ujian kehilangan fokus");
+    });
+    on_cleanup(move || {
+        vis_handle.remove();
+        blur_handle.remove();
+    });
+
+    // Server-authoritative local 1s timer tick when in active exam (+ auto-submit saat 00:00:00)
     if let Ok(timer_handle) = set_interval_with_handle(
         move || {
-            if session_state.get_untracked().is_some() && finish_result.get_untracked().is_none() {
-                remaining_sec.update(|s| {
-                    if *s > 0 {
-                        *s -= 1;
+            if let Some(st) = session_state.get_untracked() {
+                if finish_result.get_untracked().is_none() {
+                    let mut hit_zero = false;
+                    remaining_sec.update(|s| {
+                        if *s > 0 {
+                            *s -= 1;
+                            if *s == 0 {
+                                hit_zero = true;
+                            }
+                        }
+                    });
+                    min_finish_sec.update(|s| {
+                        if *s > 0 {
+                            *s -= 1;
+                        }
+                    });
+                    if hit_zero && !auto_finishing.get_untracked() {
+                        auto_finishing.set(true);
+                        let csrf = ctx.csrf_token();
+                        let req = FinishExamRequest {
+                            id_jadwal: st.id_jadwal,
+                            force_timeout: Some(true),
+                        };
+                        spawn_local(async move {
+                            match api_post::<_, FinishExamResponse>(
+                                "/api/v1/exam/finish",
+                                &req,
+                                csrf.as_deref(),
+                            )
+                            .await
+                            {
+                                Ok(res) if res.success => finish_result.set(res.data),
+                                Ok(res) => {
+                                    msg.set(Some((false, res.message)));
+                                    auto_finishing.set(false);
+                                }
+                                Err(e) => {
+                                    msg.set(Some((false, format!("Waktu habis, gagal kumpulkan otomatis: {e}"))));
+                                    auto_finishing.set(false);
+                                }
+                            }
+                        });
                     }
-                });
-                min_finish_sec.update(|s| {
-                    if *s > 0 {
-                        *s -= 1;
-                    }
-                });
+                }
             }
         },
         std::time::Duration::from_secs(1),
@@ -83,6 +180,7 @@ pub fn ExamSiswaPage() -> impl IntoView {
         remaining_sec.set(st.question.remaining_seconds);
         min_finish_sec.set(st.question.min_finish_remaining_seconds);
         text_draft.set(st.question.jawaban_text.clone());
+        text_saved_snapshot.set(st.question.jawaban_text.clone());
         let kom: Vec<String> = st
             .question
             .opsi
@@ -101,7 +199,36 @@ pub fn ExamSiswaPage() -> impl IntoView {
     };
 
     let load_question = move |jid: i32, nomor: i32| {
+        // Autosave otomatis bila ada perubahan jawaban Isian (4) atau Esai (5) yang belum sempat diklik Simpan
+        let pending_text_req = session_state.get_untracked().and_then(|st| {
+            let jns = st.question.jenis;
+            if jns == 4 || jns == 5 {
+                let draft = text_draft.get_untracked();
+                if draft != text_saved_snapshot.get_untracked() {
+                    text_saved_snapshot.set(draft.clone());
+                    return Some(SaveJawabanRequest {
+                        id_jadwal: st.id_jadwal,
+                        id_soal: st.question.id_soal,
+                        jenis: jns,
+                        pg_alias: None,
+                        kompleks_values: None,
+                        jodohkan_cells: None,
+                        text_answer: Some(draft),
+                    });
+                }
+            }
+            None
+        });
+        let csrf = ctx.csrf_token();
         spawn_local(async move {
+            if let Some(save_req) = pending_text_req {
+                let _ = api_post::<_, SaveJawabanResponse>(
+                    "/api/v1/exam/save-jawaban",
+                    &save_req,
+                    csrf.as_deref(),
+                )
+                .await;
+            }
             let url = format!("/api/v1/exam/question/{jid}?nomor={nomor}");
             match api_get::<ExamSessionState>(&url).await {
                 Ok(res) if res.success => {
@@ -126,6 +253,9 @@ pub fn ExamSiswaPage() -> impl IntoView {
                 Ok(res) if res.success => {
                     save_pending.set(false);
                     offline_retry_req.set(None);
+                    if let Some(ref txt) = req_clone.text_answer {
+                        text_saved_snapshot.set(txt.clone());
+                    }
                     if let Some(d) = res.data {
                         remaining_sec.set(d.remaining_seconds);
                         min_finish_sec.set(d.min_finish_remaining_seconds);
@@ -207,7 +337,7 @@ pub fn ExamSiswaPage() -> impl IntoView {
                                     <p style="color:var(--muted); margin:1rem 0;">"Hasil nilai belum dipublikasikan oleh guru / panitia."</p>
                                 }.into_any()
                             }}
-                            <a href="/dashboard" class="btn btn-primary">"Kembali ke Beranda"</a>
+                            <A href="/dashboard" attr:class="btn btn-primary">"Kembali ke Beranda"</A>
                         </div>
                     </div>
                 }.into_any();
@@ -229,7 +359,16 @@ pub fn ExamSiswaPage() -> impl IntoView {
                             </div>
                             <div style="display:flex; align-items:center; gap:0.75rem;">
                                 {anti_cheat.then(|| view! {
-                                    <span class="badge badge-amber" title="Pengawasan Anti-Cheat Aktif">"Anti-Cheat Aktif"</span>
+                                    <span class="badge badge-amber" title="Pengawasan Anti-Cheat Aktif">
+                                        {move || {
+                                            let cnt = pelanggaran_count.get();
+                                            if cnt > 0 {
+                                                format!("Anti-Cheat Aktif ({cnt} catatan)")
+                                            } else {
+                                                "Anti-Cheat Aktif".to_string()
+                                            }
+                                        }}
+                                    </span>
                                 })}
                                 <span class="badge badge-green">{move || format!("Terjawab: {}/{}", q.total_terjawab, q.total_soal)}</span>
                                 <span class="badge badge-red" style="font-size:0.9rem; padding:0.3rem 0.75rem;">
@@ -582,14 +721,25 @@ pub fn ExamSiswaPage() -> impl IntoView {
                                 >
                                     {if info.sudah_mulai { "Lanjutkan Ujian" } else { "Mulai Kerjakan Ujian" }}
                                 </button>
-                                <a href="/dashboard" class="btn btn-outline">"Kembali"</a>
+                                <A href="/dashboard" attr:class="btn btn-outline">"Kembali"</A>
                             </div>
                         </div>
                     </div>
                 }.into_any();
             }
 
-            view! { <div class="card"><div class="card-body">"Memuat konfirmasi ujian..."</div></div> }.into_any()
+            if loading_confirm.get() {
+                view! { <div class="card"><div class="card-body">"Memuat konfirmasi ujian..."</div></div> }.into_any()
+            } else {
+                view! {
+                    <div class="card">
+                        <div class="card-body">
+                            <p style="color:var(--muted); margin-bottom:0.85rem;">"Data konfirmasi ujian tidak tersedia."</p>
+                            <A href="/dashboard" attr:class="btn btn-outline">"Kembali ke Beranda"</A>
+                        </div>
+                    </div>
+                }.into_any()
+            }
         }}
     }
 }
